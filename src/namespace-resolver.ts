@@ -1,6 +1,3 @@
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import {
   NamespaceNameMatch,
   NamespaceScope,
@@ -27,8 +24,6 @@ export interface NamespaceResolver {
   find(ownerId: string, label: string): Promise<string | undefined>;
 }
 
-export type NamespaceCache = { cacheDirectory: string; destination: string };
-
 const namespaceIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
 
 function statusCode(error: unknown): number | undefined {
@@ -36,53 +31,34 @@ function statusCode(error: unknown): number | undefined {
     ? error.statusCode : undefined;
 }
 
-function existingId(error: unknown): string | undefined {
-  return typeof error === "object" && error !== null && "existingId" in error && typeof error.existingId === "string"
-    ? error.existingId : undefined;
-}
-
-export function namespaceResolver(client: NamespaceClient, cache?: NamespaceCache): NamespaceResolver {
+export function namespaceResolver(client: NamespaceClient): NamespaceResolver {
+  // Hooks use a fresh resolver on every invocation. Only Redis-confirmed IDs
+  // are memoized here, so routing never depends on files in the checkout.
   const memo = new Map<string, string>();
   const key = (ownerId: string, label: string) => JSON.stringify([ownerId, label]);
-  const cachePath = (ownerId: string, label: string) => cache && join(cache.cacheDirectory,
-    `${createHash("sha256").update(JSON.stringify([cache.destination, ownerId, label])).digest("hex").slice(0, 32)}.json`);
 
-  async function cached(ownerId: string, label: string): Promise<string | undefined> {
-    const memoized = memo.get(key(ownerId, label));
-    if (memoized) return memoized;
-    const path = cachePath(ownerId, label);
-    if (!path) return;
-    try {
-      const value = JSON.parse(await readFile(path, "utf8")).namespaceId;
-      // A tampered or truncated entry falls back to the service, never into a request path.
-      return typeof value === "string" && namespaceIdPattern.test(value) ? value : undefined;
-    } catch { return; }
-  }
-
-  async function remember(ownerId: string, label: string, namespaceId: string): Promise<string> {
+  function remember(ownerId: string, label: string, namespaceId: string): string {
     if (!namespaceIdPattern.test(namespaceId)) throw new Error("Redis returned an invalid namespace ID");
     memo.set(key(ownerId, label), namespaceId);
-    const path = cachePath(ownerId, label);
-    if (path && cache) {
-      await mkdir(cache.cacheDirectory, { recursive: true, mode: 0o700 });
-      const temporary = `${path}.${randomUUID()}.tmp`;
-      await writeFile(temporary, JSON.stringify({ namespaceId }), { mode: 0o600, flag: "wx" });
-      await rename(temporary, path);
-    }
     return namespaceId;
   }
 
   async function lookup(ownerId: string, label: string): Promise<string | undefined> {
-    const result = await client.searchNamespaces({
-      query: label, match: NamespaceNameMatch.Exact, limit: 10,
-      filter: { ownerId, scope: NamespaceScope.Personal, rootsOnly: true, state: NamespaceState.Active },
-    });
-    // Filters organize the search; still require an exact, active match for this owner.
-    return result.items.find(item => item.name === label && item.ownerId === ownerId && item.state === NamespaceState.Active)?.namespaceId;
+    let cursor: string | undefined;
+    do {
+      const result = await client.searchNamespaces({
+        query: label, match: NamespaceNameMatch.Exact, limit: 10, cursor,
+        filter: { ownerId, scope: NamespaceScope.Personal, rootsOnly: true, state: NamespaceState.Active },
+      });
+      const match = result.items.find(item => item.name === label && item.ownerId === ownerId
+        && item.state === NamespaceState.Active && item.scope === NamespaceScope.Personal && !item.parentId);
+      if (match) return match.namespaceId;
+      cursor = result.nextCursor;
+    } while (cursor);
   }
 
   async function find(ownerId: string, label: string): Promise<string | undefined> {
-    const hit = await cached(ownerId, label);
+    const hit = memo.get(key(ownerId, label));
     if (hit) return hit;
     const found = await lookup(ownerId, label);
     return found ? remember(ownerId, label, found) : undefined;
@@ -96,8 +72,8 @@ export function namespaceResolver(client: NamespaceClient, cache?: NamespaceCach
       return remember(ownerId, label, created.namespace.namespaceId);
     } catch (error) {
       if (statusCode(error) !== 409) throw error;
-      // Another process may have created it first. Older servers omit existingId.
-      const winner = existingId(error) ?? await lookup(ownerId, label);
+      // Verify the winner through the same owner, name, and state checks as a normal lookup.
+      const winner = await lookup(ownerId, label);
       if (winner) return remember(ownerId, label, winner);
       throw new Error(`Project namespace ${label} is archived or inaccessible; choose another namespace or restore it`);
     }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -40,18 +41,26 @@ try {
       await writeFile(configPath, JSON.stringify({ ...config, ...settings }));
       await writeFile(calls, "");
       const memories = Object.fromEntries((stored[mode] ?? stored.default).map(item => [item.memoryId, item]));
-      await writeFile(database, JSON.stringify({ events: [], memories, namespaces: [namespace] }));
+      await writeFile(database, JSON.stringify({ events: [], memories, namespaces: [namespace, { ...namespace, name: "other-project", path: "other-project", namespaceId: "ns_other", rootId: "ns_other" }] }));
       const result = spawnSync(command, { shell: true, env: { ...env, TEST_MODE: mode }, cwd: project, encoding: "utf8",
         input: JSON.stringify({ hook_event_name: event, session_id: "session", prompt }) });
       assert.equal(result.status, 0, result.stderr);
       return { output: JSON.parse(result.stdout), calls: (await readFile(calls, "utf8")).trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) };
     }
+    // Seed a well-formed entry written by the old checkout-local cache.
+    const digest = value => createHash("sha256").update(value).digest("hex").slice(0, 32);
+    const destination = digest(JSON.stringify(["https://memory.example.test", "test"]));
+    const oldCache = join(project, ".memory-capture", "namespaces");
+    await mkdir(oldCache, { recursive: true });
+    await writeFile(join(oldCache, digest(JSON.stringify([destination, "test-person", "test-project"])) + ".json"),
+      JSON.stringify({ namespaceId: "ns_other" }));
     const success = await run("success");
     assert.ok(success.output.hookSpecificOutput.additionalContext.includes("seven attempts"));
     assert.equal(success.calls[0].name, "search_long_term_memory", "Recall must precede the current prompt's upload");
     assert.deepEqual(success.calls[0].arguments, { query: "Checkout retries [REDACTED] [REDACTED]", limit: 5, minScore: 0.7,
       filter: { ownerId: { eq: "test-person" }, namespaceId: { eq: "ns_project" }, op: "ALL" } });
     assert.equal(success.calls[1].name, "create_long_term_memories");
+    assert.ok(success.calls[1].arguments.memories.every(memory => memory.namespaceId === "ns_project"));
     const empty = await run("empty");
     assert.ok(!(empty.output.hookSpecificOutput?.additionalContext ?? "").includes("Relevant Redis memories"));
     const failedSearch = await run("search-error");
@@ -83,6 +92,6 @@ try {
     const noPrompts = await run("success", { guardrails: { capturePrompts: false } });
     assert.ok(noPrompts.calls.every(call => call.name !== "create_long_term_memories"));
     assert.ok(noPrompts.calls.some(call => call.name === "search_long_term_memory"));
-    console.log(`${source}: packaged prompt recall, scoped semantic query, search-before-save, independent failures, and retrieval opt-out passed.`);
+    console.log(`${source}: packaged prompt recall, scoped semantic query, search-before-save, independent failures, retrieval opt-out, and ignored on-disk namespace cache passed.`);
   }
 } finally { await rm(directory, { recursive: true, force: true }); }

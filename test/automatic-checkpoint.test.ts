@@ -10,7 +10,7 @@ import { MemoryGateway, type MemoryClient } from "../src/memory.js";
 
 const scope = { ownerId: "owner", namespace: "project", sessionId: "task", source: "codex" };
 const namespaces = { ensure: async (_owner: string, label: string) => `ns-${label}`, find: async (_owner: string, label: string) => `ns-${label}` };
-const namespaceRecord = (name: string) => ({ namespaceId: `ns-${name}`, name, ownerId: "owner", state: "ACTIVE" }) as any;
+const namespaceRecord = (name: string) => ({ namespaceId: `ns-${name}`, name, ownerId: "owner", state: "ACTIVE", scope: "PERSONAL" }) as any;
 function backend() {
   let session: any = { ...scope, namespaceId: "ns-project", events: [
     { eventId: "u1", role: "USER", content: [{ text: "Change retries from seven to three" }], systemTimestamp: "2026-10-16T12:00:00Z" },

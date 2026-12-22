@@ -64,7 +64,7 @@ function matches(event: SessionEvent, request: SessionEventRequest): boolean {
  * predates it and does not rely on one.)
  */
 export async function deliverSession(directory: string, destination: string, request: SessionEventRequest,
-  transport: SessionCaptureTransport, retryUncertain = false): Promise<"sent" | "reconciled" | "skipped"> {
+  transport: SessionCaptureTransport, label: string, retryUncertain = false): Promise<"sent" | "reconciled" | "skipped"> {
   const path = join(directory, hash(JSON.stringify([destination, "session", request.metadata.captureId])));
   let intent: Intent | undefined;
   try { intent = JSON.parse(await readFile(path, "utf8")); }
@@ -72,20 +72,32 @@ export async function deliverSession(directory: string, destination: string, req
   if (intent?.state === "acknowledged") return "skipped";
   const fingerprint = hash(JSON.stringify(request));
   if (intent) {
-    if (intent.state !== "uncertain" || intent.fingerprint !== fingerprint) {
+    if (intent.state !== "uncertain") throw new SessionCaptureError("changed", "Invalid session receipt; inspect the queue before recovery");
+    // SDK 0.3.1 receipts hashed the label immediately after actorId.
+    const { sessionId, actorId, role, createdAt, content, metadata } = request;
+    const legacyFingerprint = hash(JSON.stringify({ sessionId, actorId, namespace: label, role, createdAt, content, metadata }));
+    const legacyIntent = intent.fingerprint === legacyFingerprint;
+    if (intent.fingerprint !== fingerprint && !legacyIntent) {
       throw new SessionCaptureError("changed", "Uncertain session request changed under current privacy policy; inspect session and queue before recovery");
     }
     let session: GetSessionMemoryResponseContent | undefined;
     try { session = await transport.read(request.sessionId); }
     catch (error) { if ((error as { statusCode?: number }).statusCode !== 404) throw new SessionCaptureError("unavailable", "Session reconciliation unavailable; retained for retry"); }
     if (session) {
-      if (session.ownerId !== request.actorId || session.namespaceId !== request.namespaceId) throw new SessionCaptureError("conflict", "Session reconciliation scope mismatch; retained for recovery");
+      // The GA SDK omits legacy labels. Accept a label-only session solely for
+      // readback of an exact event backed by the original scoped fingerprint.
+      const legacySession = legacyIntent && session.namespaceId === undefined;
+      if (session.ownerId !== actorId || session.sessionId !== sessionId
+        || (!legacySession && session.namespaceId !== request.namespaceId)) {
+        throw new SessionCaptureError("conflict", "Session reconciliation scope mismatch; retained for recovery");
+      }
       const found = session.events.filter(event => event.metadata?.captureId === request.metadata.captureId);
       if (found.length) {
         if (found.length !== 1 || !matches(found[0], request)) throw new SessionCaptureError("conflict", "Session reconciliation conflict; inspect duplicated or changed event");
         await atomic(path, { state: "acknowledged", eventId: found[0].eventId });
         return "reconciled";
       }
+      if (legacySession) throw new SessionCaptureError("conflict", "Legacy session has no matching event; inspect the receipt before recovery");
     }
     if (!retryUncertain) throw new SessionCaptureError("uncertain", "Session append outcome uncertain; no matching retained event yet. Inspect session, then use flush --retry-uncertain only if duplicate risk is acceptable");
   }

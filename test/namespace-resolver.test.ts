@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { namespaceResolver, type NamespaceClient } from "../src/namespace-resolver.js";
 
 type Stored = { namespaceId: string; name: string; ownerId: string; state: "ACTIVE" | "ARCHIVED" };
@@ -30,12 +27,6 @@ function service(existing: Stored[] = []) {
     },
   };
   return { client, calls, namespaces };
-}
-
-async function fixture(t: { after: (fn: () => Promise<unknown>) => void }) {
-  const directory = await mkdtemp(join(tmpdir(), "ram-namespaces-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  return directory;
 }
 
 test("ensure creates a personal namespace for the project label once and reuses it", async () => {
@@ -96,23 +87,9 @@ test("find never creates and ignores other owners, prefixes and archived namespa
   assert.equal(backend.calls.create, 0);
 });
 
-test("the local cache lets later hook processes skip the lookup, isolated by destination", async t => {
-  const directory = await fixture(t);
-  const backend = service();
-  const id = await namespaceResolver(backend.client, { cacheDirectory: directory, destination: "store-a" }).ensure("owner", "repo-abc");
-  const calls = { ...backend.calls };
-  assert.equal(await namespaceResolver(backend.client, { cacheDirectory: directory, destination: "store-a" }).find("owner", "repo-abc"), id);
-  assert.deepEqual(backend.calls, calls);
-  await namespaceResolver(backend.client, { cacheDirectory: directory, destination: "store-b" }).find("owner", "repo-abc");
-  assert.equal(backend.calls.search, calls.search + 1);
-});
-
-test("a corrupted cache entry is ignored rather than trusted", async t => {
-  const directory = await fixture(t);
-  const backend = service([{ namespaceId: "ns_existing", name: "repo-abc", ownerId: "owner", state: "ACTIVE" }]);
-  const resolver = namespaceResolver(backend.client, { cacheDirectory: directory, destination: "store" });
-  await resolver.ensure("owner", "repo-abc");
-  const [entry] = await readdir(directory);
-  await writeFile(join(directory, entry), JSON.stringify({ namespaceId: "../../not an id" }));
-  assert.equal(await namespaceResolver(backend.client, { cacheDirectory: directory, destination: "store" }).find("owner", "repo-abc"), "ns_existing");
+test("a new resolver checks Redis again after a namespace is renamed", async () => {
+  const backend = service([{ namespaceId: "ns_original", name: "repo-abc", ownerId: "owner", state: "ACTIVE" }]);
+  assert.equal(await namespaceResolver(backend.client).find("owner", "repo-abc"), "ns_original");
+  backend.namespaces[0].name = "another-project";
+  assert.equal(await namespaceResolver(backend.client).find("owner", "repo-abc"), undefined);
 });

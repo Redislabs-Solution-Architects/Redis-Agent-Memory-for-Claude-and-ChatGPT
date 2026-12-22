@@ -242,7 +242,8 @@ export async function flush(directory: string, transport: CaptureTransport, secr
           if (!transport.session) throw new Error("Session transport unavailable; retained in queue without long-term-only fallback");
           try {
             const namespaceId = await transport.session.namespaces.ensure(memory.owner_id, memory.namespace);
-            const outcome = await deliverSession(receipts, transport.destinationId ?? "default", { ...request, namespaceId }, transport.session, options?.retryUncertain);
+            const outcome = await deliverSession(receipts, transport.destinationId ?? "default", { ...request, namespaceId },
+              transport.session, memory.namespace, options?.retryUncertain);
             if (outcome === "sent") sessionSent++;
             if (outcome === "reconciled") sessionReconciled++;
             if (outcome !== "skipped") await recordBatch(directory, "session-delivery", [memory]);

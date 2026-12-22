@@ -483,11 +483,11 @@ async function main() {
     const requestOptions = () => ({ retries: { strategy: "none" as const }, redirect: "error" as const,
       signal: AbortSignal.any([deadline, AbortSignal.timeout(6000)]) });
     const destinationId = digest(JSON.stringify([endpoint.origin, store]));
-    // One resolver per hook process; the file cache spares later hooks the lookup.
+    // Each hook resolves the project scope independently of checkout-local files.
     const namespaces = namespaceResolver({
       searchNamespaces: request => sessionClient.searchNamespaces(request, requestOptions()),
       createNamespace: request => sessionClient.createNamespace(request, requestOptions()),
-    }, { cacheDirectory: join(projectRoot, ".memory-capture", "namespaces"), destination: destinationId });
+    });
     const searchProject = async (owner: string, label: string, request: Omit<SearchLongTermMemoryRequestContent, "filter">,
       filter: LongTermMemoryFilter = {}) => {
       const namespaceId = await namespaces.find(owner, label);

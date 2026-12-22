@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { SessionEvent } from "@redis-iris/agent-memory/models";
 import { captureConfigSchema, digest, enqueue, flush, makeEntry, scope, type CaptureTransport } from "../src/capture.js";
+
+import { sessionRequest } from "../src/session-capture.js";
 
 const config = captureConfigSchema.parse({ ownerId: "owner", namespace: "project" });
 const namespaces = { ensure: async (_owner: string, label: string) => `ns-${label}`, find: async (_owner: string, label: string) => `ns-${label}` };
@@ -111,6 +114,38 @@ test("accepted-but-response-lost append reconciles after restart without resendi
   await enqueue(directory, entry);
   await flush(directory, db.transport);
   assert.equal(db.appends(), 1, "replayed stable hook must not append again");
+});
+
+test("a pre-GA receipt reconciles against the retained event and unblocks the queue", async t => {
+  const directory = await fixture(t);
+  const db = backend();
+  const entry = makeEntry(config, "/project", "codex", input)!;
+  const filename = basename(await enqueue(directory, entry));
+  const memory = entry.memories[0];
+  assert(entry.version === 2 && entry.session);
+  const request = sessionRequest(memory, entry.session, Number(filename.split("-")[0]), [], {})!;
+  const { sessionId, actorId, role, createdAt, content, metadata } = request;
+  const legacyRequest = { sessionId, actorId, namespace: memory.namespace, role, createdAt, content, metadata };
+  const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+  const receipts = join(directory, ".receipts");
+  await mkdir(receipts);
+  const receipt = join(receipts, hash(JSON.stringify(["test-store", "session", memory.id])));
+  await writeFile(receipt, JSON.stringify({ state: "uncertain", fingerprint: hash(JSON.stringify(legacyRequest)) }));
+  const event = { ...request, eventId: "evt_legacy", systemTimestamp: createdAt };
+  db.transport.session!.read = async () => ({ sessionId, ownerId: actorId, events: [event] });
+  await enqueue(directory, makeEntry(config, "/project", "codex", { ...input, session_id: "new-chat", turn_id: "turn-2" })!);
+
+  const read = db.transport.session!.read;
+  db.transport.session!.read = async id => ({ ...await read(id), namespaceId: "ns-other-project" });
+  await assert.rejects(flush(directory, db.transport), /scope mismatch/);
+  assert.equal(db.appends(), 0);
+  db.transport.session!.read = read;
+
+  const result = await flush(directory, db.transport);
+  assert.equal(result.sessionReconciled, 1);
+  assert.equal(result.sessionSent, 1);
+  assert.equal(result.pending, 0);
+  assert.deepEqual(JSON.parse(await readFile(receipt, "utf8")), { state: "acknowledged", eventId: "evt_legacy" });
 });
 
 test("missing uncertain readback blocks later events until explicit duplicate-risk recovery", async t => {
