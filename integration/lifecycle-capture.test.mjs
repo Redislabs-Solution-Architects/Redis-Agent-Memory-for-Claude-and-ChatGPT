@@ -7,9 +7,8 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { AgentMemory } from "@redis-iris/agent-memory";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { captureConfigSchema, makeEntry } from "../dist/src/capture.js";
+import { namespaceResolver } from "../dist/src/namespace-resolver.js";
 import { loadMemoryEnvironment } from "../dist/src/shared-settings.js";
 
 // This intentionally tests live storage through packaged handlers, not host
@@ -26,6 +25,7 @@ test("packaged Claude and Codex tool observations round-trip through live Redis 
   t.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, ".memory-capture.json"), JSON.stringify(config));
   const ids = [];
+  let namespaceId;
   const api = new AgentMemory({ serverURL: process.env.AGENT_MEMORY_BASE_URL,
     storeId: process.env.AGENT_MEMORY_STORE_ID, apiKey: process.env.AGENT_MEMORY_API_KEY });
   t.after(async () => {
@@ -33,7 +33,8 @@ test("packaged Claude and Codex tool observations round-trip through live Redis 
     try {
       const result = await api.bulkDeleteLongTermMemories({ memoryIds: ids }, { timeoutMs: 15000 });
       assert.equal(result.errors?.length ?? 0, 0, "Live fixture cleanup failed");
-    } catch { throw new Error("Live lifecycle fixture cleanup failed; remove only this run's isolated e2e owner records"); }
+      if (namespaceId) await api.deleteNamespace(namespaceId, { timeoutMs: 15000 });
+    } catch { throw new Error("Live lifecycle fixture cleanup failed; remove only this run's isolated e2e owner records and namespace"); }
   });
   for (const [source, folder] of [["claude", "redis-agent-memory-claude"], ["codex", "redis-agent-memory"]]) {
     const plugin = resolve("plugins", folder);
@@ -50,22 +51,15 @@ test("packaged Claude and Codex tool observations round-trip through live Redis 
       assert.deepEqual(JSON.parse(result.stdout), {});
     }
   }
-  const client = new Client({ name: "lifecycle-e2e", version: "1" });
-  t.after(() => client.close());
-  const endpoint = new URL(`/v1/stores/${encodeURIComponent(process.env.AGENT_MEMORY_STORE_ID)}/mcp`, process.env.AGENT_MEMORY_BASE_URL);
-  await client.connect(new StreamableHTTPClientTransport(endpoint, {
-    requestInit: { headers: { Authorization: `Bearer ${process.env.AGENT_MEMORY_API_KEY}` } },
-  }));
+  namespaceId = await namespaceResolver(api).find(config.ownerId, config.namespace);
+  assert(namespaceId, "Packaged handlers must create the project's personal namespace");
   const deadline = Date.now() + 60000;
   for (;;) {
-    const result = await client.callTool({ name: "search_long_term_memory", arguments: {
-      owner_id: config.ownerId, namespace: config.namespace, topics: ["auto-observation"], limit: 20,
-    } }, undefined, { timeout: 15000 });
-    assert(!result.isError, "Live scoped retrieval failed");
-    const data = result.structuredContent ?? JSON.parse(result.content.find(part => part.type === "text").text);
-    const found = data.memories.filter(memory => ids.includes(memory.id));
+    const result = await api.searchLongTermMemory({ limit: 20, filter: { ownerId: { eq: config.ownerId },
+      namespaceId: { eq: namespaceId }, topics: { all: ["auto-observation"] }, op: "ALL" } }, { timeoutMs: 15000 });
+    const found = result.items.filter(memory => ids.includes(memory.memoryId));
     if (found.length === ids.length) {
-      assert(found.every(memory => memory.owner_id === config.ownerId && memory.namespace === config.namespace));
+      assert(found.every(memory => memory.ownerId === config.ownerId && memory.namespaceId === namespaceId));
       assert(found.every(memory => JSON.parse(memory.text).role === "OBSERVATION"));
       assert(found.some(memory => memory.text.includes(run)));
       break;

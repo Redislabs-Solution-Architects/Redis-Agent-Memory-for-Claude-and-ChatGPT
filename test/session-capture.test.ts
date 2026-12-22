@@ -7,6 +7,7 @@ import type { SessionEvent } from "@redis-iris/agent-memory/models";
 import { captureConfigSchema, digest, enqueue, flush, makeEntry, scope, type CaptureTransport } from "../src/capture.js";
 
 const config = captureConfigSchema.parse({ ownerId: "owner", namespace: "project" });
+const namespaces = { ensure: async (_owner: string, label: string) => `ns-${label}`, find: async (_owner: string, label: string) => `ns-${label}` };
 const input = { hook_event_name: "UserPromptSubmit", session_id: "chat", turn_id: "turn-1", prompt: "Use three checkout retries" };
 function backend() {
   const events: SessionEvent[] = [];
@@ -15,14 +16,15 @@ function backend() {
   const transport: CaptureTransport = { destinationId: "test-store", create: async batch => {
     batch.forEach(memory => memories.set(memory.id, memory)); return { created: batch.map(memory => memory.id) };
   }, recall: async () => [], session: {
+    namespaces,
     append: async request => {
-      const event: SessionEvent = { ...request, sessionId: request.sessionId!, eventId: `event-${++appends}`, systemTimestamp: new Date() };
+      const event: SessionEvent = { ...request, eventId: `event-${++appends}`, systemTimestamp: new Date() };
       events.push(event); return { event };
     },
     read: async sessionId => {
       const found = events.filter(event => event.sessionId === sessionId);
       if (!found.length) throw Object.assign(new Error("missing"), { statusCode: 404 });
-      return { sessionId, ownerId: "owner", namespace: "project", events: found };
+      return { sessionId, ownerId: "owner", namespaceId: "ns-project", events: found };
     },
   } };
   return { transport, events, memories, appends: () => appends };
@@ -76,6 +78,23 @@ test("assistant-first capture establishes the owner through actor attribution", 
   await enqueue(directory, makeEntry(config, "/project", "claude", { ...input, hook_event_name: "Stop", last_assistant_message: "Available response" })!);
   await flush(directory, db.transport);
   assert.equal(db.events[0].role, "ASSISTANT"); assert.equal(db.events[0].actorId, "owner");
+});
+
+test("typed service event IDs are accepted acknowledgments, not uncertain outcomes", async t => {
+  // The unified Iris API returns IDs such as evt_<32 hex>. Rejecting the underscore
+  // deferred every turn's compatibility write and checkpoint to the next hook.
+  const directory = await fixture(t); const db = backend();
+  const append = db.transport.session!.append;
+  db.transport.session!.append = async request => {
+    const { event } = await append(request);
+    return { event: { ...event, eventId: `evt_${"0123456789abcdef".repeat(2)}` } };
+  };
+  await enqueue(directory, makeEntry(config, "/project", "codex", input)!);
+  const result = await flush(directory, db.transport);
+  assert.equal(result.sessionSent, 1);
+  assert.equal(result.sessionReconciled, 0);
+  assert.equal(result.pending, 0);
+  assert.equal(db.memories.size, 1, "the compatibility write completes in the same flush");
 });
 
 test("accepted-but-response-lost append reconciles after restart without resending", async t => {

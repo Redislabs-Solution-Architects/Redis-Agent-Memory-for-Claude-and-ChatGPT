@@ -50,6 +50,7 @@ export interface CaptureTransport {
   destinationId?: string;
   session?: SessionCaptureTransport;
   checkpoints?: CheckpointStore;
+  /** Writes compatibility records; the transport resolves each project label to its namespace. */
   create(memories: CapturedMemory[]): Promise<{ created: string[]; errors?: unknown[] | null }>;
   recall(owner: string, namespace: string, limit: number): Promise<Array<{ text: string; id?: string; session_id?: string; sessionId?: string; namespace?: string }>>;
 }
@@ -240,7 +241,8 @@ export async function flush(directory: string, transport: CaptureTransport, secr
           sessionWork = true;
           if (!transport.session) throw new Error("Session transport unavailable; retained in queue without long-term-only fallback");
           try {
-            const outcome = await deliverSession(receipts, transport.destinationId ?? "default", request, transport.session, options?.retryUncertain);
+            const namespaceId = await transport.session.namespaces.ensure(memory.owner_id, memory.namespace);
+            const outcome = await deliverSession(receipts, transport.destinationId ?? "default", { ...request, namespaceId }, transport.session, options?.retryUncertain);
             if (outcome === "sent") sessionSent++;
             if (outcome === "reconciled") sessionReconciled++;
             if (outcome !== "skipped") await recordBatch(directory, "session-delivery", [memory]);

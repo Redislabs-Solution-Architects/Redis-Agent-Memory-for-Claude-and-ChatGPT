@@ -22,7 +22,6 @@
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/src/index.js",
-    "memory:configure-summarization": "npm run build && node dist/src/store-management-cli.js",
     "capture:status": "zsh scripts/capture.sh status",
     "capture:flush": "zsh scripts/capture.sh flush",
     "capture:install": "npm run build && node dist/src/capture-cli.js install",
@@ -60,7 +59,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",
-    "@redis-iris/agent-memory": "0.3.1",
+    "@redis-iris/agent-memory": "1.5.0",
     "fflate": "0.8.3",
     "posthog-node": "5.56.4",
     "zod": "4.6.7"

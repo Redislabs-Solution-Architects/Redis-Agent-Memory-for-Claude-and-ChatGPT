@@ -22,7 +22,7 @@ test("marker check survives outage, retries the same ID, and recalls across clie
     if (outage) throw new Error("server failed with private credentials");
     return {created: batch.map(memory => memory.id)};
   }, recall: async () => [] };
-  const search: PromptSearch = async args => [...memories.values()].filter(memory => memory.owner_id === args.owner_id && memory.namespace === args.namespace);
+  const search: PromptSearch = async args => [...memories.values()].filter(memory => memory.owner_id === args.ownerId && memory.namespace === args.namespace);
   try {
     assert.equal((await readDiagnostics(directory, identity)).lastCapture.state, "unknown");
     const marker = checkMarker();
@@ -92,7 +92,7 @@ test("marker verification and recall diagnostics preserve legacy namespace fallb
       const searched: string[] = [];
       const result = await verifyCheck(config, resolved, marker, join(root, "queue"), storage, async args => {
         searched.push(args.namespace);
-        assert.equal(args.owner_id, "person");
+        assert.equal(args.ownerId, "person");
         return args.namespace === location ? [{id: "legacy-marker", text: JSON.stringify({content: marker})}] : [];
       }, [], true);
       assert.equal(result.ok, true);

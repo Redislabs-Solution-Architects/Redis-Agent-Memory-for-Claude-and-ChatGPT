@@ -12,7 +12,7 @@ export type AppConfig = {
   apiKey: string;
   ownerId: string;
   namespaceId?: string;
-  legacyNamespace?: string;
+  namespaceLabel?: string;
   agentId: string;
 };
 
@@ -45,7 +45,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     apiKey: required(env, "AGENT_MEMORY_API_KEY"),
     ownerId: optional(env, "AGENT_MEMORY_OWNER_ID") ?? defaultOwnerId(),
     namespaceId: optional(env, "AGENT_MEMORY_NAMESPACE_ID"),
-    legacyNamespace: optional(env, "AGENT_MEMORY_NAMESPACE"),
+    namespaceLabel: optional(env, "AGENT_MEMORY_NAMESPACE"),
     agentId: optional(env, "AGENT_MEMORY_AGENT_ID") ?? "shared-agent",
   };
 }

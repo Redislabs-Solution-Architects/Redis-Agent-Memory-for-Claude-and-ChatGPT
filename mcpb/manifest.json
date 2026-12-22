@@ -61,13 +61,13 @@
     "namespace_id": {
       "type": "string",
       "title": "Namespace resource ID",
-      "description": "Optional Redis namespace resource ID. This takes precedence over the legacy namespace.",
+      "description": "Optional Redis namespace resource ID. This takes precedence over the project namespace label.",
       "required": false
     },
     "namespace": {
       "type": "string",
-      "title": "Legacy namespace",
-      "description": "Project namespace used when no namespace resource ID is supplied.",
+      "title": "Project namespace label",
+      "description": "Project label that the bridge resolves to a Redis namespace resource ID.",
       "default": "claude-desktop",
       "required": false
     },

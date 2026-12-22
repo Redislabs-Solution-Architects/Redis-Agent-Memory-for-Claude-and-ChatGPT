@@ -141,7 +141,7 @@ The storage paths are:
 | --- | --- | --- |
 | Capture hooks | Ordered session events plus compatibility long-term `message` records | `memory_get_session` using the derived session ID; native or bridge search with matching scope |
 | Automatic checkpoints | Evidence from retained session history, generated at Stop and PreCompact | `resume_context`; startup recall can discover a recent session's saved checkpoint |
-| Imports | Long-term `message` records | Native `search_long_term_memory` or bridge `memory_search`, with matching scope |
+| Imports | Long-term `message` records | Bridge `memory_search` or a native search tool, with matching owner and namespace |
 | Bridge `memory_append` | Ordered session events | `memory_get_session` or the session portion of `resume_context` |
 | Bridge `checkpoint_save` | One durable checkpoint per owner, namespace, and task session | `resume_context` or semantic search |
 
@@ -206,7 +206,7 @@ Validation covers packaged session delivery, checkpoint save/resume, and fresh-s
 ## Security notes
 
 - Keep the store API key in private connection settings: a local `.env`, shared settings file, Claude browser settings file, or client-managed configuration. Setup tools do not return the configured key. For native connections, use the client's secret storage or a local untracked configuration.
-- The optional bridge filters semantic search by `ownerId` and applies namespace filtering when configured. With native tools, explicitly pass the appropriate `owner_id` and `namespace` filters.
+- The optional bridge filters semantic search by `ownerId` and applies namespace filtering when configured. With native tools, explicitly pass the owner and the project's namespace resource ID; the unified Iris API no longer accepts namespace labels.
 - Bridge session reads use `sessionId` directly; owner and namespace are not additional read filters. Use a unique task session ID in a shared store and service-enforced access controls where needed.
 - By default, omit passwords, credentials, and sensitive personal information (PII) from memory, metadata, checkpoints, and identifiers. Project owners can [configure guardrails](docs/automatic-capture.md#configure-memory-guardrails); keep only the task context needed for future work. The configured Redis API key is always redacted.
 - The bridge, capture hooks, and importers apply the project guardrails before writes; capture also filters new local queue entries and rechecks queued text before upload. Pattern matching cannot detect every name, address, or sensitive context. Disable automatic capture for sensitive conversations. Native endpoints used outside this bridge do not run its filter. Existing stored records are not retroactively cleaned. Older queue files are checked against the current policy when retried.

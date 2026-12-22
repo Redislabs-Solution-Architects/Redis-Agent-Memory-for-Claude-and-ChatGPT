@@ -9,25 +9,30 @@ import { guardrailsSchema, redactSensitiveText } from "../src/privacy.js";
 import { MemoryGateway, type MemoryClient } from "../src/memory.js";
 
 const scope = { ownerId: "owner", namespace: "project", sessionId: "task", source: "codex" };
+const namespaces = { ensure: async (_owner: string, label: string) => `ns-${label}`, find: async (_owner: string, label: string) => `ns-${label}` };
+const namespaceRecord = (name: string) => ({ namespaceId: `ns-${name}`, name, ownerId: "owner", state: "ACTIVE", scope: "PERSONAL" }) as any;
 function backend() {
-  let session: any = { ...scope, events: [
+  let session: any = { ...scope, namespaceId: "ns-project", events: [
     { eventId: "u1", role: "USER", content: [{ text: "Change retries from seven to three" }], systemTimestamp: "2026-10-16T12:00:00Z" },
     { eventId: "a1", role: "ASSISTANT", content: [{ text: "I changed retries; tests not run" }], systemTimestamp: "2026-10-16T12:01:00Z" },
   ] };
   const records = new Map<string, any>();
   const missing = () => Object.assign(new Error("missing"), { statusCode: 404 });
-  const store: MemoryClient = {
+  const store: MemoryClient & { namespaces: typeof namespaces } = {
+    namespaces,
+    searchNamespaces: async request => ({ items: [namespaceRecord(request!.query!)] }),
+    createNamespace: async request => ({ namespace: namespaceRecord(request!.name!) }),
     storeHealth: async () => ({}) as any,
     getSessionMemory: async () => structuredClone(session),
     getLongTermMemory: async id => { if (!records.has(id)) throw missing(); return records.get(id); },
-    bulkCreateLongTermMemories: async request => { request.memories.forEach(memory => records.set(memory.id!, memory)); return { created: request.memories.map(memory => memory.id!) }; },
+    bulkCreateLongTermMemories: async request => { request.memories.forEach(memory => records.set(memory.memoryId, memory)); return { created: request.memories.map(memory => memory.memoryId) }; },
     updateLongTermMemory: async () => ({}) as any,
     addSessionEvent: async () => ({}) as any,
     searchLongTermMemory: async () => ({ items: [...records.values()] }),
   };
   return { store, records, session: () => session, replace: (value: any) => { session = value; } };
 }
-const app = { baseUrl: "https://example.test", storeId: "store", apiKey: "test-key", ownerId: "owner", legacyNamespace: "project", agentId: "agent" };
+const app = { baseUrl: "https://example.test", storeId: "store", apiKey: "test-key", ownerId: "owner", namespaceLabel: "project", agentId: "agent" };
 
 test("automatic evidence quotes goals and reports without inventing completion or validation", () => {
   const db = backend(); const checkpoint = evidenceCheckpoint(db.session())!;
@@ -95,7 +100,7 @@ test("generation failures retry independently after conversation delivery; opt-o
   const entry = makeEntry(config, "/project", "codex", input)!;
   db.session().sessionId = entry.memories[0].session_id;
   const transport: CaptureTransport = { create: async batch => { creates++; return { created: batch.map(m => m.id) }; }, recall: async () => [],
-    session: { append: async request => { appends++; return { event: { ...request, eventId: "server-id" } } as any; }, read: db.store.getSessionMemory },
+    session: { namespaces, append: async request => { appends++; return { event: { ...request, eventId: "server-id" } } as any; }, read: db.store.getSessionMemory },
     checkpoints: { ...db.store, bulkCreateLongTermMemories: async () => { throw new Error("generator unavailable"); } } };
   await enqueue(directory, entry);
   const failed = await flush(directory, transport);

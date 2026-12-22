@@ -7,38 +7,31 @@ import { pathToFileURL } from "node:url";
 
 const directory = await mkdtemp(join(tmpdir(), "prompt-recall-"));
 try {
-  const mock = join(directory, "mock.mjs");
-  await writeFile(mock, `import { appendFileSync } from 'node:fs';
-globalThis.fetch = async (url, options) => {
-  if (String(url) !== 'https://memory.example.test/v1/stores/test/mcp') throw new Error('Unexpected endpoint');
-  const request = JSON.parse(options.body);
-  if (request.id === undefined) return new Response(null, { status: 202 });
-  let result;
-  if (request.method === 'initialize') result = { protocolVersion: request.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'mock', version: '1' } };
-  else if (request.method === 'tools/call') {
-    appendFileSync(process.env.TEST_CALLS, JSON.stringify(request.params) + '\\n');
-    const search = request.params.name === 'search_long_term_memory';
-    const fail = search ? process.env.TEST_MODE === 'search-error' : process.env.TEST_MODE === 'write-error';
-    const data = search ? { memories: process.env.TEST_MODE === 'empty' ? [] : process.env.TEST_MODE === 'oversized' ? Array.from({ length: 20 }, (_, i) => ({ text: 'Decision ' + i + ': retries test-key mem1_sample ' + 'oversized '.repeat(10000) })) : [{ text: 'Checkout retries allow seven attempts' }] }
-      : { created: request.params.arguments.memories.map(memory => memory.id) };
-    result = fail ? { isError: true, content: [{ type: 'text', text: 'Simulated failure' }] }
-      : { content: [{ type: 'text', text: JSON.stringify(data) }] };
-  } else throw new Error('Unexpected method');
-  return new Response(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }), { headers: { 'Content-Type': 'application/json' } });
-};`);
+  const mock = resolve("scripts/agent-memory-mock.mjs");
+  // The project's namespace already exists; recall must stay inside it.
+  const namespace = { namespaceId: "ns_project", name: "test-project", ownerId: "test-person", scope: "PERSONAL", state: "ACTIVE",
+    path: "test-project", revision: "1", rootId: "ns_project", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  const memory = (memoryId, text) => ({ memoryId, text, ownerId: "test-person", namespaceId: "ns_project", topics: ["auto-capture"],
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+  const stored = {
+    empty: [],
+    oversized: Array.from({ length: 20 }, (_, i) => memory(`oversized-${i}`, "Decision " + i + ": retries test-key mem1_sample " + "oversized ".repeat(10000))),
+    default: [memory("seven", "Checkout retries allow seven attempts")],
+  };
   for (const [source, folder] of [["claude", "redis-agent-memory-claude"], ["codex", "redis-agent-memory"]]) {
     const installed = join(directory, `${source} plugin`);
     const project = join(directory, `${source} project`);
     await cp(resolve("plugins", folder), installed, { recursive: true });
     await mkdir(project);
     const calls = join(directory, `${source}-calls.jsonl`);
+    const database = join(directory, `${source}-db.json`);
     const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
       CLAUDE_PLUGIN_ROOT: installed, PLUGIN_ROOT: installed, CLAUDE_PROJECT_DIR: project,
       AGENT_MEMORY_BASE_URL: "https://memory.example.test", AGENT_MEMORY_STORE_ID: "test", AGENT_MEMORY_API_KEY: "test-key",
       AGENT_MEMORY_CONFIG_FILE: join(directory, "no-browser-settings.json"),
       AGENT_MEMORY_SHARED_SETTINGS_FILE: join(directory, "no-shared-settings.json"),
       MEMORY_CAPTURE_PROJECT_ROOT: project,
-      NODE_OPTIONS: '--import=' + pathToFileURL(mock).href, TEST_CALLS: calls };
+      NODE_OPTIONS: '--import=' + pathToFileURL(mock).href, TEST_CALLS: calls, TEST_DATABASE: database };
     const config = { enabled: true, sessionCapture: false, ownerId: "test-person", namespace: "test-project" };
     const configPath = join(project, ".memory-capture.json");
     const hooks = JSON.parse(await readFile(join(installed, "hooks/hooks.json"), "utf8"));
@@ -46,6 +39,8 @@ globalThis.fetch = async (url, options) => {
     async function run(mode, settings = {}, event = "UserPromptSubmit", prompt = "Checkout retries test-key mem1_sample") {
       await writeFile(configPath, JSON.stringify({ ...config, ...settings }));
       await writeFile(calls, "");
+      const memories = Object.fromEntries((stored[mode] ?? stored.default).map(item => [item.memoryId, item]));
+      await writeFile(database, JSON.stringify({ events: [], memories, namespaces: [namespace, { ...namespace, name: "other-project", path: "other-project", namespaceId: "ns_other", rootId: "ns_other" }] }));
       const result = spawnSync(command, { shell: true, env: { ...env, TEST_MODE: mode }, cwd: project, encoding: "utf8",
         input: JSON.stringify({ hook_event_name: event, session_id: "session", prompt }) });
       assert.equal(result.status, 0, result.stderr);
@@ -54,8 +49,10 @@ globalThis.fetch = async (url, options) => {
     const success = await run("success");
     assert.ok(success.output.hookSpecificOutput.additionalContext.includes("seven attempts"));
     assert.equal(success.calls[0].name, "search_long_term_memory", "Recall must precede the current prompt's upload");
-    assert.deepEqual(success.calls[0].arguments, { text: "Checkout retries [REDACTED] [REDACTED]", owner_id: "test-person", namespace: "test-project", limit: 5, similarity_threshold: 0.7 });
+    assert.deepEqual(success.calls[0].arguments, { query: "Checkout retries [REDACTED] [REDACTED]", limit: 5, minScore: 0.7,
+      filter: { ownerId: { eq: "test-person" }, namespaceId: { eq: "ns_project" }, op: "ALL" } });
     assert.equal(success.calls[1].name, "create_long_term_memories");
+    assert.ok(success.calls[1].arguments.memories.every(memory => memory.namespaceId === "ns_project"));
     const empty = await run("empty");
     assert.ok(!(empty.output.hookSpecificOutput?.additionalContext ?? "").includes("Relevant Redis memories"));
     const failedSearch = await run("search-error");
@@ -87,6 +84,6 @@ globalThis.fetch = async (url, options) => {
     const noPrompts = await run("success", { guardrails: { capturePrompts: false } });
     assert.ok(noPrompts.calls.every(call => call.name !== "create_long_term_memories"));
     assert.ok(noPrompts.calls.some(call => call.name === "search_long_term_memory"));
-    console.log(`${source}: packaged prompt recall, scoped semantic query, search-before-save, independent failures, and retrieval opt-out passed.`);
+    console.log(`${source}: packaged prompt recall, scoped semantic query, search-before-save, independent failures, retrieval opt-out, and matching write scope passed.`);
   }
 } finally { await rm(directory, { recursive: true, force: true }); }

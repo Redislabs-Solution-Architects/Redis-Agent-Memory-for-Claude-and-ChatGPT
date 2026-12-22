@@ -16,11 +16,13 @@ import type {
 import { FilterConjunction, MessageRole } from "@redis-iris/agent-memory/models";
 import type { AppConfig } from "./config.js";
 import { automaticCheckpointId, canonicalCheckpointId, evidenceCheckpoint } from "./automatic-checkpoint.js";
+import { namespaceResolver, type NamespaceClient, type NamespaceResolver } from "./namespace-resolver.js";
 
-export interface MemoryClient {
+export interface MemoryClient extends NamespaceClient {
   storeHealth(): Promise<StoreHealthResponseContent>;
   addSessionEvent(
-    request: AddSessionEventRequestContent,
+    sessionId: string,
+    body: AddSessionEventRequestContent,
   ): Promise<AddSessionEventResponseContent>;
   getSessionMemory(
     sessionId: string,
@@ -95,6 +97,7 @@ export class MemoryGateway {
   constructor(
     private readonly client: MemoryClient,
     private readonly config: AppConfig,
+    private readonly namespaces: NamespaceResolver = namespaceResolver(client),
   ) {}
 
   contextChars() { return this.config.contextChars ?? 12000; }
@@ -103,32 +106,45 @@ export class MemoryGateway {
     return this.client.storeHealth();
   }
 
+  // Local identity: checkpoint IDs hash the configured ID or label, never a
+  // server-assigned ID, so they stay stable across clients and namespace lookups.
   private scope(input: MemoryScope): {
     ownerId: string;
     namespaceId?: string;
     namespace?: string;
   } {
-    const namespaceId = input.namespaceId ?? this.config.namespaceId;
-    return {
-      ownerId: input.ownerId ?? this.config.ownerId,
-      namespaceId,
-      namespace: namespaceId
-        ? undefined
-        : input.namespace ?? this.config.legacyNamespace,
-    };
+    // Per-call scope beats configuration, and an ID beats a label at each level.
+    const ownerId = input.ownerId ?? this.config.ownerId;
+    if (input.namespaceId) return { ownerId, namespaceId: input.namespaceId };
+    if (input.namespace) return { ownerId, namespace: input.namespace };
+    if (this.config.namespaceId) return { ownerId, namespaceId: this.config.namespaceId };
+    return { ownerId, namespace: this.config.namespaceLabel };
+  }
+
+  // Service scope: a label becomes its namespace resource. Writes create it.
+  private async writeScope(input: MemoryScope): Promise<{ ownerId: string; namespaceId?: string }> {
+    const { ownerId, namespaceId, namespace } = this.scope(input);
+    return { ownerId, namespaceId: namespaceId ?? (namespace ? await this.namespaces.ensure(ownerId, namespace) : undefined) };
+  }
+
+  // Reads return null for a label with no namespace, so they never widen to unscoped.
+  private async readScope(input: MemoryScope): Promise<{ ownerId: string; namespaceId?: string } | null> {
+    const { ownerId, namespaceId, namespace } = this.scope(input);
+    if (namespaceId || !namespace) return { ownerId, namespaceId };
+    const found = await this.namespaces.find(ownerId, namespace);
+    return found ? { ownerId, namespaceId: found } : null;
   }
 
   async append(input: AppendInput) {
     if (!roleAllowed(input.role, this.config.guardrails)) return { skipped: true, reason: "Disabled by memory guardrails" };
-    const scope = this.scope(input);
+    const scope = await this.writeScope(input);
     const role = {
       USER: MessageRole.User,
       ASSISTANT: MessageRole.Assistant,
       SYSTEM: MessageRole.System,
     }[input.role];
 
-    return this.client.addSessionEvent({
-      sessionId: input.sessionId,
+    return this.client.addSessionEvent(input.sessionId, {
       actorId:
         input.actorId ??
         (input.role === "USER" ? scope.ownerId : this.config.agentId),
@@ -136,11 +152,7 @@ export class MemoryGateway {
       content: [{ text: redactSensitiveText(input.text, [this.config.apiKey], this.config.guardrails) }],
       createdAt: input.createdAt ?? new Date(),
       metadata: sanitizeMemory(input.metadata, [this.config.apiKey], this.config.guardrails),
-      ...(scope.namespaceId
-        ? { namespaceRef: { namespaceId: scope.namespaceId } }
-        : scope.namespace
-          ? { namespace: scope.namespace }
-          : {}),
+      ...(scope.namespaceId ? { namespaceId: scope.namespaceId } : {}),
     });
   }
 
@@ -148,24 +160,24 @@ export class MemoryGateway {
     return this.client.getSessionMemory(sessionId, includeSummarisedEvents);
   }
 
-  async search(input: SearchInput) {
-    const scope = this.scope(input);
+  async search(input: SearchInput): Promise<SearchLongTermMemoryResponseContent> {
+    const scope = await this.readScope(input);
+    if (!scope) return { items: [] };
     const filter: LongTermMemoryFilter = {
       ownerId: { eq: scope.ownerId },
+      op: FilterConjunction.All,
     };
-    if (scope.namespaceId) filter.namespaceRef = { eq: scope.namespaceId };
-    else if (scope.namespace) filter.namespace = { eq: scope.namespace };
+    if (scope.namespaceId) filter.namespaceId = { eq: scope.namespaceId };
     if (input.memoryTypes?.length) {
       filter.memoryType = { in: input.memoryTypes };
     }
     if (input.topics?.length) filter.topics = { all: input.topics };
 
     const result = await this.client.searchLongTermMemory({
-      text: input.query,
+      query: input.query,
       filter,
-      filterOp: FilterConjunction.All,
       limit: input.limit ?? 8,
-      similarityThreshold: input.similarityThreshold ?? 0.65,
+      minScore: input.similarityThreshold ?? 0.65,
     });
     // Automatic historical snapshots are never current guidance. resume_context
     // resolves the single current snapshot by authoritative session watermark.
@@ -182,7 +194,7 @@ export class MemoryGateway {
     checkpoint: Checkpoint,
     inputScope: MemoryScope = {},
   ) {
-    const scope = this.scope(inputScope);
+    const scope = await this.writeScope(inputScope);
     const id = this.checkpointId(sessionId, inputScope);
     const text = checkpointText(sessionId, sanitizeMemory(checkpoint, [this.config.apiKey], this.config.guardrails));
     const common = {
@@ -191,11 +203,7 @@ export class MemoryGateway {
       sessionId,
       memoryType: "episodic",
       topics: ["agent-handoff", "checkpoint"],
-      ...(scope.namespaceId
-        ? { namespaceRef: { namespaceId: scope.namespaceId } }
-        : scope.namespace
-          ? { namespace: scope.namespace }
-          : {}),
+      ...(scope.namespaceId ? { namespaceId: scope.namespaceId } : {}),
     };
 
     try {
@@ -205,7 +213,7 @@ export class MemoryGateway {
     } catch (error) {
       if (statusCode(error) !== 404) throw error;
       const created = await this.client.bulkCreateLongTermMemories({
-        memories: [{ id, ...common }],
+        memories: [{ memoryId: id, ...common }],
       });
       if (created.errors?.length) {
         throw new Error(
@@ -243,7 +251,8 @@ export class MemoryGateway {
     const events = session.events ?? [];
     const lastEventAt = Math.max(0, ...events.map(event => new Date(event.systemTimestamp ?? event.createdAt).valueOf()).filter(Number.isFinite));
     const explicitIsFresh = explicitCheckpoint && (!explicitCheckpoint.updatedAt || new Date(explicitCheckpoint.updatedAt).valueOf() >= lastEventAt);
-    let checkpoint: { id: string; text: string; revisionId?: string } | null = explicitIsFresh ? explicitCheckpoint : automatic ? { ...automatic, id: checkpointId, revisionId: automaticId } : null;
+    let checkpoint: { id: string; text: string; revisionId?: string } | null = explicitIsFresh ? { ...explicitCheckpoint, id: explicitCheckpoint.memoryId }
+      : automatic ? { ...automatic, id: checkpointId, revisionId: automaticId } : null;
     let checkpointState = explicitIsFresh ? "explicit" : automatic ? "automatic" : "unavailable";
     if (!checkpoint && this.config.automaticCheckpoints !== false) {
       const evidence = evidenceCheckpoint(session, this.config.guardrails, [this.config.apiKey]);
@@ -255,7 +264,7 @@ export class MemoryGateway {
     const seen = new Set<string>(checkpoint?.text ? [checkpoint.text.trim()] : []);
     const items = (recalled.items ?? []).filter(item => {
       const key = item.text?.trim();
-      if (item.id === checkpointId || (key && seen.has(key))) return false;
+      if (item.memoryId === checkpointId || (key && seen.has(key))) return false;
       if (key) seen.add(key);
       return true;
     }).slice(0, inputScope.limit ?? 8);

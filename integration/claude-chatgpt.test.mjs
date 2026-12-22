@@ -87,27 +87,31 @@ test("Claude MCPB memory is retrieved by the ChatGPT Desktop plugin through live
     return client;
   }
 
-  // The SDK is used only for cleanup; every write and retrieval assertion uses MCP.
-  const cleanup = new AgentMemory({
+  // Provision an isolated GA namespace. The packaged bridges exercise memory operations through MCP.
+  const api = new AgentMemory({
     serverURL: env.AGENT_MEMORY_BASE_URL.replace(/\/+$/, ""),
     storeId: env.AGENT_MEMORY_STORE_ID,
     apiKey: env.AGENT_MEMORY_API_KEY,
   });
-  const namespace = env.AGENT_MEMORY_NAMESPACE_ID?.trim() || env.AGENT_MEMORY_NAMESPACE?.trim() || "global";
-  const checkpointId = `checkpoint-${createHash("sha256").update(`${ownerId}:${namespace}:${sessionId}`).digest("hex").slice(0, 32)}`;
+  const requestOptions = { timeoutMs: 15_000, retries: { strategy: "none" }, redirect: "error" };
+  const { namespace } = await api.createNamespace({ name: `handoff-${runId}`, scope: "PERSONAL", ownerId }, requestOptions);
+  const namespaceId = namespace.namespaceId;
+  env.AGENT_MEMORY_NAMESPACE_ID = namespaceId;
+  const checkpointId = `checkpoint-${createHash("sha256").update(`${ownerId}:${namespaceId}:${sessionId}`).digest("hex").slice(0, 32)}`;
   let sessionWritten = false;
   let checkpointWritten = false;
   t.after(async () => {
     // Attempt both removals even if one fails; never delete pre-existing records.
     const results = await Promise.allSettled([
-      sessionWritten ? cleanup.deleteSessionMemory(sessionId, { timeoutMs: 15_000 }) : undefined,
-      checkpointWritten ? cleanup.bulkDeleteLongTermMemories({ memoryIds: [checkpointId] }, { timeoutMs: 15_000 }).then((result) => {
+      sessionWritten ? api.deleteSessionMemory(sessionId, requestOptions) : undefined,
+      checkpointWritten ? api.bulkDeleteLongTermMemories({ memoryIds: [checkpointId] }, requestOptions).then((result) => {
         assert.equal(result.errors?.length ?? 0, 0, `Checkpoint cleanup failed for ${checkpointId}`);
       }) : undefined,
     ]);
     for (const result of results) {
       if (result.status === "rejected") throw result.reason;
     }
+    await api.deleteNamespace(namespaceId, requestOptions);
   });
 
   t.diagnostic(`Isolated session: ${sessionId}; owner: ${ownerId}`);
@@ -125,6 +129,7 @@ test("Claude MCPB memory is retrieved by the ChatGPT Desktop plugin through live
   const checkSession = (session) => {
     assert.equal(session.sessionId, sessionId);
     assert.equal(session.ownerId, ownerId);
+    assert.equal(session.namespaceId, namespaceId);
     assert.ok(session.events.some((event) => event.content.some((part) => part.text === fact)), "Missing exact Claude session event");
   };
   await eventually("Claude session event", () => call(chatgpt, "memory_get_session", { sessionId, includeSummarisedEvents: true }), checkSession);
@@ -133,9 +138,10 @@ test("Claude MCPB memory is retrieved by the ChatGPT Desktop plugin through live
     topics: ["agent-handoff", "checkpoint"],
     similarityThreshold: 0.65,
   }), (result) => {
-    const memory = result.items.find((item) => item.id === checkpointId);
+    const memory = result.items.find((item) => item.memoryId === checkpointId);
     assert.ok(memory, "Search did not return the checkpoint written by Claude");
     assert.equal(memory.ownerId, ownerId);
+    assert.equal(memory.namespaceId, namespaceId);
     assert.ok(memory.text.includes(summary));
   });
   await eventually("Claude handoff context", () => call(chatgpt, "resume_context", { sessionId, query: summary }), (context) => {
@@ -145,6 +151,6 @@ test("Claude MCPB memory is retrieved by the ChatGPT Desktop plugin through live
     assert.deepEqual(checkpoint.nextSteps, [nextStep]);
     checkSession(context.session);
     // resume_context returns the canonical checkpoint separately and excludes duplicates.
-    assert.ok(!context.recalled.items.some((item) => item.id === checkpointId), "Checkpoint duplicated in recalled context");
+    assert.ok(!context.recalled.items.some((item) => item.memoryId === checkpointId), "Checkpoint duplicated in recalled context");
   });
 });

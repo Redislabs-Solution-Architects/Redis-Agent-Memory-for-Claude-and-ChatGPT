@@ -9,29 +9,14 @@ import { pathToFileURL } from "node:url";
 // not that a real host dispatches these events (in particular PreCompact).
 const directory = await mkdtemp(join(tmpdir(), "ram-lifecycle-smoke-"));
 try {
-  const mock = join(directory, "mock.mjs");
-  await writeFile(mock, `import { appendFileSync } from 'node:fs';
-globalThis.fetch = async (url, options) => {
-  if (process.env.TEST_OUTAGE === 'true') throw new Error('private response test-key');
-  if (String(url) !== 'https://memory.example.test/v1/stores/test/mcp') throw new Error('Unexpected endpoint');
-  const request = JSON.parse(options.body);
-  if (request.id === undefined) return new Response(null, { status: 202 });
-  let result;
-  if (request.method === 'initialize') result = { protocolVersion: request.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'mock', version: '1' } };
-  else if (request.method === 'tools/call') {
-    appendFileSync(process.env.TEST_CALLS, JSON.stringify(request.params) + '\\n');
-    const data = request.params.name === 'create_long_term_memories'
-      ? { created: request.params.arguments.memories.map(memory => memory.id) } : { memories: [] };
-    result = { content: [{ type: 'text', text: JSON.stringify(data) }] };
-  } else throw new Error('Unexpected method');
-  return new Response(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }), { headers: { 'Content-Type': 'application/json' } });
-};`);
+  const mock = resolve("scripts/agent-memory-mock.mjs");
   for (const [source, folder, expected] of [["claude", "redis-agent-memory-claude", 12], ["codex", "redis-agent-memory", 6]]) {
     const installed = join(directory, `${source} plugin`);
     const project = join(directory, `${source} project`);
     await cp(resolve("plugins", folder), installed, { recursive: true });
     await mkdir(project);
     const calls = join(directory, `${source}-calls.jsonl`);
+    const database = join(directory, `${source}-db.json`);
     await writeFile(calls, "");
     const configPath = join(project, ".memory-capture.json");
     const config = { automaticCheckpoints: false, enabled: true, ownerId: "test-person", namespace: "test-project", observations: { inputChars: 100, outputChars: 100 } };
@@ -42,11 +27,11 @@ globalThis.fetch = async (url, options) => {
       AGENT_MEMORY_BASE_URL: "https://memory.example.test", AGENT_MEMORY_STORE_ID: "test", AGENT_MEMORY_API_KEY: "test-key",
       AGENT_MEMORY_CONFIG_FILE: join(directory, "no-browser-settings.json"),
       AGENT_MEMORY_SHARED_SETTINGS_FILE: join(directory, "no-shared-settings.json"),
-      NODE_OPTIONS: "--import=" + pathToFileURL(mock).href, TEST_CALLS: calls };
+      NODE_OPTIONS: "--import=" + pathToFileURL(mock).href, TEST_CALLS: calls, TEST_DATABASE: database };
     const hooks = JSON.parse(await readFile(join(installed, "hooks/hooks.json"), "utf8")).hooks;
     assert.equal(Object.keys(hooks).length, expected);
     function run(event, fields = {}, outage = false) {
-      const result = spawnSync(hooks[event][0].hooks[0].command, { shell: true, env: { ...env, TEST_OUTAGE: String(outage) }, cwd: project,
+      const result = spawnSync(hooks[event][0].hooks[0].command, { shell: true, env: { ...env, TEST_MODE: outage ? "outage" : "" }, cwd: project,
         encoding: "utf8", input: JSON.stringify({ hook_event_name: event, session_id: "session", turn_id: "turn", ...fields }) });
       assert.equal(result.status, 0, result.stderr);
       assert(!result.stderr.includes("test-key"));
@@ -74,8 +59,10 @@ globalThis.fetch = async (url, options) => {
     const requests = await reads();
     const delivered = requests.flatMap(call => call.arguments.memories ?? []);
     assert.equal(delivered.length, expected - 3);
-    assert.equal(new Set(delivered.map(memory => memory.id)).size, delivered.length);
-    assert(delivered.every(memory => memory.owner_id === "test-person" && memory.namespace === "test-project"));
+    assert.equal(new Set(delivered.map(memory => memory.memoryId)).size, delivered.length);
+    const { namespaces } = JSON.parse(await readFile(database, "utf8"));
+    assert.deepEqual(namespaces.map(namespace => [namespace.name, namespace.ownerId]), [["test-project", "test-person"]]);
+    assert(delivered.every(memory => memory.ownerId === "test-person" && memory.namespaceId === namespaces[0].namespaceId));
     assert(!JSON.stringify(delivered).includes("test-key"));
     assert(delivered.every(memory => JSON.parse(memory.text).role === "OBSERVATION"));
     run("PreToolUse", { ...tool, tool_name: "mcp__redis-agent-memory__memory_health" });
