@@ -32,7 +32,7 @@ function backend() {
   };
   return { store, records, session: () => session, replace: (value: any) => { session = value; } };
 }
-const app = { baseUrl: "https://example.test", storeId: "store", apiKey: "test-key", ownerId: "owner", legacyNamespace: "project", agentId: "agent" };
+const app = { baseUrl: "https://example.test", storeId: "store", apiKey: "test-key", ownerId: "owner", namespaceLabel: "project", agentId: "agent" };
 
 test("automatic evidence quotes goals and reports without inventing completion or validation", () => {
   const db = backend(); const checkpoint = evidenceCheckpoint(db.session())!;

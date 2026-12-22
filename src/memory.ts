@@ -118,7 +118,7 @@ export class MemoryGateway {
     if (input.namespaceId) return { ownerId, namespaceId: input.namespaceId };
     if (input.namespace) return { ownerId, namespace: input.namespace };
     if (this.config.namespaceId) return { ownerId, namespaceId: this.config.namespaceId };
-    return { ownerId, namespace: this.config.legacyNamespace };
+    return { ownerId, namespace: this.config.namespaceLabel };
   }
 
   // Service scope: a label becomes its namespace resource. Writes create it.

@@ -90,9 +90,9 @@ test("append uses stable owner and namespace defaults", async () => {
   assert.equal(client.added[0].content[0].text, "Continue the implementation");
 });
 
-test("a legacy namespace label resolves to one namespace resource for writes and reads", async () => {
+test("a project namespace label resolves to one namespace resource for writes and reads", async () => {
   const client = new FakeClient();
-  const gateway = new MemoryGateway(client, { ...config, namespaceId: undefined, legacyNamespace: "claude-desktop" });
+  const gateway = new MemoryGateway(client, { ...config, namespaceId: undefined, namespaceLabel: "claude-desktop" });
 
   await gateway.append({ sessionId: "task-1", role: "USER", text: "Remember the retry limit" });
   await gateway.append({ sessionId: "task-1", role: "USER", text: "And the timeout" });
@@ -121,7 +121,7 @@ test("an explicit namespace label in a call overrides the configured namespace I
 
 test("searching a label with no namespace returns nothing instead of searching unscoped", async () => {
   const client = new FakeClient();
-  const gateway = new MemoryGateway(client, { ...config, namespaceId: undefined, legacyNamespace: "never-written" });
+  const gateway = new MemoryGateway(client, { ...config, namespaceId: undefined, namespaceLabel: "never-written" });
 
   const result = await gateway.search({ query: "anything" });
 

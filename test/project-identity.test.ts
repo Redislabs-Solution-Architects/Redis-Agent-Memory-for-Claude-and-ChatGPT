@@ -100,7 +100,7 @@ test("legacy recall fills bounded context, deduplicates, and prompt recall prese
   assert.deepEqual(calls, ["new", "old"]);
   assert.deepEqual(records, [{ text: "one" }, { text: "two" }]);
   const context = await recallPrompt(captureConfigSchema.parse({}), resolved, "prompt", async args => {
-    assert.equal(args.owner_id, "owner");
+    assert.equal(args.ownerId, "owner");
     return args.namespace === "old" ? [{ text: "legacy decision" }] : [];
   });
   assert.match(context, /legacy decision/);

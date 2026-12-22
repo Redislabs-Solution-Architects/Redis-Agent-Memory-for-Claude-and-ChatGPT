@@ -85,7 +85,7 @@ test("packaged capture: scoped session delivery, compatibility, and extraction v
     await delay(2000);
   }
   const gateway = new MemoryGateway(api, { baseUrl: process.env.AGENT_MEMORY_BASE_URL, storeId: process.env.AGENT_MEMORY_STORE_ID,
-    apiKey: process.env.AGENT_MEMORY_API_KEY, ownerId: config.ownerId, legacyNamespace: config.namespace, agentId: "test" });
+    apiKey: process.env.AGENT_MEMORY_API_KEY, ownerId: config.ownerId, namespaceLabel: config.namespace, agentId: "test" });
   const resumed = await gateway.resumeContext(sessionId, "retry limit");
   assert.equal(resumed.checkpointState, "automatic", "Packaged Stop must persist the current automatic checkpoint");
   assert.match(resumed.checkpoint.text, /retry up to 3 times/);

@@ -39,7 +39,7 @@ Download the `redis-agent-memory-<version>.mcpb` file from **Assets** on the [la
 2. Select **Advanced settings → Install Extension…**.
 3. Choose the downloaded `.mcpb` file.
 4. Enter the Redis Agent Memory URL, store ID, and API key. The manifest marks the API key as sensitive; the Desktop host controls its storage.
-5. Optionally configure a stable owner, namespace resource ID, legacy namespace, or agent ID.
+5. Optionally configure a stable owner, namespace resource ID, project namespace label, or agent ID.
 6. Enable the extension in a conversation and ask it to call `memory_health`.
 
 The bundle contains a single JavaScript server with its runtime dependencies included. Claude Desktop supplies Node.js, so users installing a prebuilt `.mcpb` do not need this repository, npm, or a separate Node installation.

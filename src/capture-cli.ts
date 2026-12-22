@@ -523,8 +523,8 @@ async function main() {
         { topics: { all: ["auto-capture"] } }))
         .map(memory => ({ text: memory.text, id: memory.memoryId, sessionId: memory.sessionId, namespace })),
     };
-    const search: PromptSearch = async args => (await searchProject(args.owner_id, args.namespace,
-      { query: args.text, limit: args.limit, minScore: args.similarity_threshold }))
+    const search: PromptSearch = async args => (await searchProject(args.ownerId, args.namespace,
+      { query: args.query, limit: args.limit, minScore: args.minScore }))
       .filter(memory => !memory.topics?.includes("automatic-checkpoint"))
       .map(memory => ({ text: memory.text, id: memory.memoryId }));
     if (mode === "check") {

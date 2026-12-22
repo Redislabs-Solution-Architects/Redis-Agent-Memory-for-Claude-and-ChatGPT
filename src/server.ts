@@ -21,7 +21,7 @@ const scopeSchema = {
     .describe("Redis namespace resource ID; preferred over namespace"),
   namespace: id
     .optional()
-    .describe("Legacy namespace label; ignored when namespaceId is set"),
+    .describe("Project namespace label resolved to a resource ID; namespaceId takes precedence"),
 };
 
 function scopeOf(input: {

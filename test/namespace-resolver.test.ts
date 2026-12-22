@@ -93,3 +93,15 @@ test("a new resolver checks Redis again after a namespace is renamed", async () 
   backend.namespaces[0].name = "another-project";
   assert.equal(await namespaceResolver(backend.client).find("owner", "repo-abc"), undefined);
 });
+
+
+test("a conflict cannot route a write to an ID that Redis did not resolve for this scope", async () => {
+  const backend = service([{ namespaceId: "ns_other", name: "repo-abc", ownerId: "another-owner", state: "ACTIVE" }]);
+  const resolver = namespaceResolver({
+    searchNamespaces: backend.client.searchNamespaces,
+    createNamespace: async () => {
+      throw Object.assign(new Error("conflict"), { statusCode: 409, existingId: "ns_other" });
+    },
+  });
+  await assert.rejects(resolver.ensure("owner", "repo-abc"), /archived or inaccessible/);
+});
