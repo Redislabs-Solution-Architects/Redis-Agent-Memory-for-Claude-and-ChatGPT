@@ -7,33 +7,9 @@ import { pathToFileURL } from "node:url";
 
 const root = await mkdtemp(join(tmpdir(), "ram-diagnostic-smoke-"));
 try {
-  const mock = join(root, "mock.mjs");
+  const mock = resolve("scripts/agent-memory-mock.mjs");
   const database = join(root, "memories.json");
-  await writeFile(database, "[]");
-  await writeFile(mock, `import {readFileSync, writeFileSync} from 'node:fs';
-globalThis.fetch = async (_url, options) => {
-  const request = JSON.parse(options.body);
-  if (request.id === undefined) return new Response(null, {status: 202});
-  let result;
-  if (request.method === 'initialize') result = {protocolVersion: request.params.protocolVersion, capabilities: {tools: {}}, serverInfo: {name: 'test', version: '1'}};
-  else if (request.method === 'tools/call') {
-    const args = request.params.arguments;
-    const memories = JSON.parse(readFileSync(process.env.TEST_DATABASE, 'utf8'));
-    let data;
-    if (request.params.name === 'create_long_term_memories') {
-      if (process.env.TEST_OUTAGE) throw new Error('Do not print credential test-key or captured content');
-      const byId = new Map(memories.map(memory => [memory.id, memory]));
-      args.memories.forEach(memory => byId.set(memory.id, memory));
-      writeFileSync(process.env.TEST_DATABASE, JSON.stringify([...byId.values()]));
-      data = {created: args.memories.map(memory => memory.id)};
-    } else {
-      data = {memories: memories.filter(memory => memory.owner_id === args.owner_id && memory.namespace === args.namespace).slice(0, args.limit)};
-    }
-    if (process.env.TEST_MALFORMED && request.params.name === 'search_long_term_memory') data = {};
-    result = {content: [{type: 'text', text: JSON.stringify(data)}]};
-  } else throw new Error('Unexpected method');
-  return new Response(JSON.stringify({jsonrpc: '2.0', id: request.id, result}), {headers: {'Content-Type': 'application/json'}});
-};`);
+  await writeFile(database, JSON.stringify({events: [], memories: {}, namespaces: []}));
   const project = join(root, "project");
   await mkdir(project);
   await writeFile(join(project, ".memory-capture.json"), JSON.stringify({sessionCapture: false, ownerId: "test-person", namespace: "test-project"}));
@@ -55,7 +31,7 @@ globalThis.fetch = async (_url, options) => {
   }
   const initial = run(clients[0], ["status"]);
   assert.equal(initial.lines[0].diagnostics.lastDelivery.state, "unknown");
-  const outage = run(clients[0], ["check"], {TEST_OUTAGE: "1"});
+  const outage = run(clients[0], ["check"], {TEST_MODE: "outage"});
   assert.equal(outage.status, 1, outage.stderr);
   const marker = outage.lines[0].marker;
   assert.equal(outage.lines.at(-1).delivery, "pending");
@@ -84,7 +60,7 @@ globalThis.fetch = async (_url, options) => {
     assert.equal(startup.status, 0, startup.stderr);
     assert(startup.lines[0].hookSpecificOutput.additionalContext.includes(marker));
     assert.equal(run(client, ["status"]).lines[0].diagnostics.startupRecall.recall.context, "emitted-to-host");
-    run(client, ["hook"], {TEST_MALFORMED: "1"}, {hook_event_name: "UserPromptSubmit", session_id: "bad-response", prompt: marker});
+    run(client, ["hook"], {TEST_MODE: "malformed-search"}, {hook_event_name: "UserPromptSubmit", session_id: "bad-response", prompt: marker});
     assert.equal(run(client, ["status"]).lines[0].diagnostics.promptRecall.recall.outcome, "unavailable");
     // A configuration problem must replace previous success with unavailable.
     const missing = run(client, ["hook"], {AGENT_MEMORY_API_KEY: ""}, {hook_event_name: "UserPromptSubmit", session_id: "missing-key", prompt: "private prompt"});
@@ -93,7 +69,7 @@ globalThis.fetch = async (_url, options) => {
     assert.equal(unavailable.outcome, "unavailable");
     assert.equal(unavailable.attempted, false);
   }
-  assert(JSON.parse(await readFile(database, "utf8")).length > 0);
+  assert(Object.keys(JSON.parse(await readFile(database, "utf8")).memories).length > 0);
   await writeFile(join(project, ".memory-capture.json"), "broken");
   for (const mode of ["status", "doctor"]) {
     const invalid = run(clients[0], [mode]);

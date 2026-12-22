@@ -83,39 +83,24 @@ try {
   assert.ok(messages.every(message => message.source === "claude"));
   assert.ok(messages.some(message => message.role === "ASSISTANT" && message.content === "Saved your decision"));
   assert.ok(messages.filter(message => message.role === "USER").every(message => message.content === "Remember [REDACTED]"));
-  // Exercise successful MCP delivery and recall through the bundled handler.
+  // Exercise successful delivery and recall through the bundled handler.
   // A preload intercepts fetch, so this test never contacts an external service.
   const calls = join(directory, "calls.jsonl");
-  const mock = join(directory, "mock-redis.mjs");
-  await writeFile(mock, `import { appendFileSync } from 'node:fs';
-globalThis.fetch = async (url, options) => {
-  if (String(url) !== 'https://memory.example.test/v1/stores/smoke/mcp') throw new Error('Unexpected endpoint');
-  const request = JSON.parse(options.body);
-  if (new Headers(options.headers).get('authorization') !== 'Bearer test-key') throw new Error('Wrong credentials');
-  if (request.id === undefined) return new Response(null, { status: 202 });
-  let result;
-  if (request.method === 'initialize') result = { protocolVersion: request.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'mock-memory', version: '1' } };
-  else if (request.method === 'tools/call') {
-    appendFileSync(process.env.TEST_MEMORY_CALLS, JSON.stringify(request.params) + '\\n');
-    const data = request.params.name === 'create_long_term_memories'
-      ? { created: request.params.arguments.memories.map(memory => memory.id) }
-      : { memories: [{ text: 'Previously saved project context' }] };
-    result = { content: [{ type: 'text', text: JSON.stringify(data) }] };
-  } else throw new Error('Unexpected MCP method');
-  return new Response(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }), { headers: { 'Content-Type': 'application/json' } });
-};`);
+  const mock = resolve("scripts/agent-memory-mock.mjs");
   await writeFile(settings, JSON.stringify(savedSettings));
   env.NODE_OPTIONS = '--import=' + pathToFileURL(mock).href;
-  env.TEST_MEMORY_CALLS = calls;
+  Object.assign(env, { TEST_CALLS: calls, TEST_DATABASE: join(directory, "memory-db.json"), TEST_STORE_ID: "smoke" });
   const started = hook("SessionStart", {}, true);
-  assert.ok(started.hookSpecificOutput.additionalContext.includes("Previously saved project context"));
+  // Startup recall returns what the outage queue just delivered, from the project's namespace.
+  assert.ok(started.hookSpecificOutput.additionalContext.includes("Saved your decision"));
   assert.equal((await queued()).length, 0, "Acknowledged writes must drain the outage queue");
   const requests = (await readFile(calls, "utf8")).trim().split("\n").map(line => JSON.parse(line));
   const delivered = requests.filter(call => call.name === "create_long_term_memories").flatMap(call => call.arguments.memories);
-  assert.deepEqual(new Set(delivered.map(memory => memory.id)), new Set(entries.flatMap(entry => entry.memories.map(memory => memory.id))));
+  assert.deepEqual(new Set(delivered.map(memory => memory.memoryId)), new Set(entries.flatMap(entry => entry.memories.map(memory => memory.id))));
   const recall = requests.find(call => call.name === "search_long_term_memory");
-  assert.equal(recall.arguments.namespace, delivered[0].namespace);
-  assert.equal(recall.arguments.owner_id, delivered[0].owner_id);
+  assert.ok(delivered[0].namespaceId);
+  assert.deepEqual(recall.arguments.filter.namespaceId, { eq: delivered[0].namespaceId });
+  assert.deepEqual(recall.arguments.filter.ownerId, { eq: delivered[0].ownerId });
   await writeFile(join(project, ".memory-capture.json"), JSON.stringify({ enabled: false }));
   hook("UserPromptSubmit", { prompt: "Do not save" });
   assert.equal((await queued()).length, 0);

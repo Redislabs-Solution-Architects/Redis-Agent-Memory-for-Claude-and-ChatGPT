@@ -28,7 +28,7 @@ With `sessionObservations: true`, bounded PostToolUse, PostToolUseFailure, Subag
 
 ## Retry guarantees and uncertain outcomes
 
-The installed `@redis-iris/agent-memory@0.3.1` append request does not expose a client event ID or typed idempotency key. Backend ingestion-hook support is a separate capability; see [Iris #1842](https://github.com/redislabsdev/iris/issues/1842) and [TypeScript SDK #1896](https://github.com/redislabsdev/iris/issues/1896). Capture disables SDK append retries.
+The installed `@redis-iris/agent-memory@1.5.0` append request accepts an optional `idempotencyKey`, but capture does not send one yet; it keeps the intent-and-reconcile flow described here. Backend ingestion-hook support is a separate capability; see [Iris #1842](https://github.com/redislabsdev/iris/issues/1842) and [TypeScript SDK #1896](https://github.com/redislabsdev/iris/issues/1896). Capture disables SDK append retries.
 
 Before POST, capture atomically saves an intent fingerprint; after acceptance, it atomically saves the returned event acknowledgment. Both session and compatibility receipts are scoped to the destination endpoint/store. After a lost response or restart, an unresolved intent triggers a session read with summarized events included. Exactly one matching capture ID, scope, timestamp, actor, role, and content reconciles the write without resending. Definitive validation/rejection responses remain normally retryable. Native compatibility creates keep their stable service record IDs.
 

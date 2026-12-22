@@ -56,7 +56,7 @@ The handoff integration test exercises real storage through packaged server proc
 
 ## Native and bridge tools
 
-Automatic capture talks to the native MCP endpoint itself. An agent-facing connection is optional; see [native MCP setup](native-mcp-setup.md) and the [recorded native tool inventory](native-tools.md).
+Automatic capture calls the Redis Agent Memory data-plane API itself through the official SDK. An agent-facing connection is optional; see [native MCP setup](native-mcp-setup.md) and the [recorded native tool inventory](native-tools.md).
 
 The local bridge adds these explicit tools:
 

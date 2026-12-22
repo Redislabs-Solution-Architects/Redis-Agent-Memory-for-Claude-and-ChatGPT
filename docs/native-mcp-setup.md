@@ -4,13 +4,15 @@
 
 Automatic saving does not require an agent-facing native MCP connection; the capture handler talks to the Redis Agent Memory endpoint itself. Configure a native connector when agents should also perform explicit memory searches, writes, or document operations.
 
+> The example prompts below name tools and arguments observed on the pre-GA endpoint. The unified Iris API scopes records by namespace resource ID; check the tool list your endpoint returns before relying on argument names.
+
 The generic connection shape is:
 
 ```json
 {
   "mcpServers": {
     "redis-agent-memory": {
-      "url": "<MEMORY_URL>/v1/stores/<MEMORY_STORE_ID>/mcp",
+      "url": "<MEMORY_URL>/iris/data/v1/agent-memory/stores/<MEMORY_STORE_ID>/mcp",
       "headers": {
         "Authorization": "Bearer <MEMORY_KEY>"
       }
@@ -26,7 +28,7 @@ This illustrates the endpoint and authentication; use each client's supported co
 Add the remote connector through Claude's account settings; the generic JSON example above is not a Claude Desktop local-server configuration.
 
 1. Open **Customize → Connectors → + Add → Add custom connector**. On Team/Enterprise, an authorized owner may need to add it under **Organization settings → Connectors** first.
-2. Name it `Redis Agent Memory` and enter `<MEMORY_URL>/v1/stores/<MEMORY_STORE_ID>/mcp` as the remote server URL. Click **Continue**.
+2. Name it `Redis Agent Memory` and enter `<MEMORY_URL>/iris/data/v1/agent-memory/stores/<MEMORY_STORE_ID>/mcp` as the remote server URL. Click **Continue**.
 3. For the Redis API-key endpoint tested here, choose **No sign in** for OAuth authentication. Under **Request headers**, add `Authorization` with value `Bearer <MEMORY_KEY>`. Enter the actual key privately in that field, not in chat or the URL.
 4. Click **Add**, then connect if prompted. In a conversation, open **+ → Connectors** and enable Redis Agent Memory.
 5. Ask: “Use `search_long_term_memory` with `owner_id` `desktop-test`, `namespace` `desktop-test`, and `limit` 1. Do not create or delete memories.” An empty successful result is sufficient.
@@ -44,7 +46,7 @@ Codex Desktop provides **Settings → MCP servers → Add server** for supported
 
 ```toml
 [mcp_servers.redis-agent-memory]
-url = "<MEMORY_URL>/v1/stores/<MEMORY_STORE_ID>/mcp"
+url = "<MEMORY_URL>/iris/data/v1/agent-memory/stores/<MEMORY_STORE_ID>/mcp"
 http_headers = { Authorization = "Bearer <MEMORY_KEY>" }
 ```
 
@@ -56,7 +58,7 @@ For an environment-based configuration, the CLI can also register the server:
 
 ```sh
 codex mcp add redis-agent-memory \
-  --url "<MEMORY_URL>/v1/stores/<MEMORY_STORE_ID>/mcp" \
+  --url "<MEMORY_URL>/iris/data/v1/agent-memory/stores/<MEMORY_STORE_ID>/mcp" \
   --bearer-token-env-var AGENT_MEMORY_API_KEY
 ```
 

@@ -4,9 +4,11 @@ import { join } from "node:path";
 import type { GetSessionMemoryResponseContent } from "@redis-iris/agent-memory/models";
 import { roleAllowed, sanitizeMemory, guardrailsSchema, type Guardrails } from "./privacy.js";
 import type { Checkpoint, MemoryClient } from "./memory.js";
+import type { NamespaceResolver } from "./namespace-resolver.js";
 
+// `namespace` is the project label; the service only sees its namespace resource ID.
 export type CheckpointPlan = { ownerId: string; namespace: string; sessionId: string; source: string };
-export type CheckpointStore = Pick<MemoryClient, "getSessionMemory" | "getLongTermMemory" | "bulkCreateLongTermMemories">;
+export type CheckpointStore = Pick<MemoryClient, "getSessionMemory" | "getLongTermMemory" | "bulkCreateLongTermMemories"> & { namespaces: NamespaceResolver };
 export type CheckpointScope = { ownerId: string; namespace?: string; namespaceId?: string };
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
 
@@ -58,7 +60,9 @@ export async function persistAutomaticCheckpoint(store: CheckpointStore, plan: C
   let session;
   try { session = await store.getSessionMemory(plan.sessionId, true); }
   catch (error) { if ((error as {statusCode?: number}).statusCode === 404) return { state: "insufficient-evidence" as const }; throw error; }
-  if (session.ownerId !== plan.ownerId || session.namespace !== plan.namespace) throw new Error("Automatic checkpoint scope mismatch");
+  // A session delivered for this plan already created the project namespace, so a read is enough.
+  const namespaceId = await store.namespaces.find(plan.ownerId, plan.namespace);
+  if (session.ownerId !== plan.ownerId || !namespaceId || session.namespaceId !== namespaceId) throw new Error("Automatic checkpoint scope mismatch");
   const checkpoint = evidenceCheckpoint(session, guardrails, secrets);
   if (!checkpoint) return { state: "insufficient-evidence" as const };
   const id = automaticCheckpointId(plan, session, guardrails);
@@ -68,8 +72,8 @@ export async function persistAutomaticCheckpoint(store: CheckpointStore, plan: C
   const text = `Agent handoff checkpoint for session ${plan.sessionId}.\n${JSON.stringify(checkpoint)}`;
   const existing = await store.getLongTermMemory(id).catch((error: {statusCode?: number}) => { if (error.statusCode === 404) return null; throw error; });
   if (!existing) {
-    const result = await store.bulkCreateLongTermMemories({ memories: [{ id, text, ownerId: plan.ownerId,
-      namespace: plan.namespace, sessionId: plan.sessionId, memoryType: "episodic", topics: ["agent-handoff", "checkpoint", "automatic-checkpoint"] }] });
+    const result = await store.bulkCreateLongTermMemories({ memories: [{ memoryId: id, text, ownerId: plan.ownerId,
+      namespaceId, sessionId: plan.sessionId, memoryType: "episodic", topics: ["agent-handoff", "checkpoint", "automatic-checkpoint"] }] });
     if (result.errors?.length || !result.created.includes(id)) throw new Error("Automatic checkpoint was not acknowledged");
   }
   return { state: "saved" as const, id, canonicalId: canonicalCheckpointId(plan, plan.sessionId) };

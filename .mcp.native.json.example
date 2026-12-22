@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "redis-agent-memory": {
-      "url": "<MEMORY_URL>/v1/stores/<MEMORY_STORE_ID>/mcp",
+      "url": "<MEMORY_URL>/iris/data/v1/agent-memory/stores/<MEMORY_STORE_ID>/mcp",
       "headers": {
         "Authorization": "Bearer <MEMORY_KEY>"
       }

@@ -4,6 +4,8 @@
 
 This document records the previously observed native MCP tool inventory for a configured Redis Agent Memory endpoint and the handoff workflow that uses them directly. These tools are separate from the optional local bridge's camelCase tools.
 
+> This inventory was observed on the pre-GA endpoint (`/v1/stores/<store>/mcp`). The unified Iris API serves MCP at `/iris/data/v1/agent-memory/stores/<store>/mcp` and scopes records by namespace resource ID. Tool names and arguments below have not been re-verified against it; check the tool list your endpoint returns.
+
 ## Verified native tools
 
 The project's October 15, 2026 test notes report that a live test successfully authenticated, initialized an MCP client, discovered nine tools, and executed a read-only `search_long_term_memory` call scoped to a synthetic test owner and namespace. It returned an empty result without errors. No memories were written or deleted during testing.

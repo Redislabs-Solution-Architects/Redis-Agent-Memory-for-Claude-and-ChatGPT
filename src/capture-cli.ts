@@ -9,8 +9,6 @@ import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { ImportWatcher } from "./import-watch.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { captureConfigSchema, checkpointPlan, redactCaptureText, enqueue, flush, makeEntry, pendingCount, projectNamespace, scope, type CaptureTransport, type HookInput, type QueueEntry } from "./capture.js";
 import { automaticCheckpointId, canonicalCheckpointId, pendingCheckpoints } from "./automatic-checkpoint.js";
 import { captureHooksInstalled, configureCaptureProject, installCapture, uninstallCapture } from "./capture-install.js";
@@ -25,9 +23,12 @@ import { loadMemoryEnvironment, shareProjectSettings } from "./shared-settings.j
 import { defaultOwnerId } from "./identity.js";
 import { loadProjectGuardrails, guardrailInstructions, sanitizeMemory } from "./privacy.js";
 import { recallNamespaces } from "./project-identity.js";
-import { recallPrompt } from "./prompt-recall.js";
+import { recallPrompt, type PromptSearch } from "./prompt-recall.js";
+import { namespaceResolver } from "./namespace-resolver.js";
 import { codexCaptureEvents, claudeCaptureEvents } from "./hook-observations.js";
 import { AgentMemory } from "@redis-iris/agent-memory";
+import { FilterConjunction, LongTermMemorySearchSortBy, LongTermMemorySearchSortOrder,
+  type LongTermMemoryFilter, type SearchLongTermMemoryRequestContent } from "@redis-iris/agent-memory/models";
 import { digest } from "./capture.js";
 import { SessionCaptureError } from "./session-capture.js";
 
@@ -70,18 +71,6 @@ function dateOption(name: string): Date | undefined {
   if (Number.isNaN(date.valueOf())) throw new Error(`${name} must be an ISO date or timestamp`);
   return date;
 }
-function unpack(value: unknown): any {
-  const result = value as { isError?: boolean; structuredContent?: unknown; content?: unknown[] };
-  if (result.isError) throw new Error("Redis MCP tool returned an error");
-  if (result.structuredContent) return result.structuredContent;
-  for (const part of result.content ?? []) {
-    if (typeof part === "object" && part && "type" in part && part.type === "text" && "text" in part) {
-      return JSON.parse(String(part.text));
-    }
-  }
-  throw new Error("Missing Redis MCP result");
-}
-
 async function main() {
   if (mode === "feedback") {
     let message = "";
@@ -483,51 +472,61 @@ async function main() {
   const base = process.env.AGENT_MEMORY_BASE_URL;
   const store = process.env.AGENT_MEMORY_STORE_ID;
   if (!key || !base || !store) throw new Error("Capture credentials are not configured");
-  const endpoint = new URL(`/v1/stores/${encodeURIComponent(store)}/mcp`, base);
+  const endpoint = new URL(base);
   if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password) throw new Error("Capture requires an HTTPS memory endpoint without URL credentials");
-  const client = new Client({name: "redis-prompt-capture", version: "0.1.7"});
   const deadline = AbortSignal.timeout(20000);
-  const transport = new StreamableHTTPClientTransport(endpoint, {
-    requestInit: {headers: {Authorization: `Bearer ${key}`}},
-    fetch: (url, options) => fetch(url, {...options, signal: AbortSignal.any([deadline, AbortSignal.timeout(8000)])}),
-  });
   try {
-    let nativeConnection: Promise<void> | undefined;
-    const connectNative = () => nativeConnection ??= client.connect(transport);
     // Suppress SDK debug logging even if the parent enabled verbose diagnostics:
     // its low-level request logger can include authorization headers and content.
     const sessionClient = new AgentMemory({ serverURL: base, storeId: store, apiKey: key,
       debugLogger: { log() {}, group() {}, groupEnd() {} } });
     const requestOptions = () => ({ retries: { strategy: "none" as const }, redirect: "error" as const,
       signal: AbortSignal.any([deadline, AbortSignal.timeout(6000)]) });
+    const destinationId = digest(JSON.stringify([endpoint.origin, store]));
+    // One resolver per hook process; the file cache spares later hooks the lookup.
+    const namespaces = namespaceResolver({
+      searchNamespaces: request => sessionClient.searchNamespaces(request, requestOptions()),
+      createNamespace: request => sessionClient.createNamespace(request, requestOptions()),
+    }, { cacheDirectory: join(projectRoot, ".memory-capture", "namespaces"), destination: destinationId });
+    const searchProject = async (owner: string, label: string, request: Omit<SearchLongTermMemoryRequestContent, "filter">,
+      filter: LongTermMemoryFilter = {}) => {
+      const namespaceId = await namespaces.find(owner, label);
+      // A project without a namespace has no memories yet; never widen to an unscoped search.
+      if (!namespaceId) return [];
+      const result = await sessionClient.searchLongTermMemory({ ...request,
+        filter: { ...filter, ownerId: { eq: owner }, namespaceId: { eq: namespaceId }, op: FilterConjunction.All } }, requestOptions());
+      return result.items;
+    };
     const storage: CaptureTransport = {
       checkpoints: {
+        namespaces,
         getSessionMemory: (session, include) => sessionClient.getSessionMemory(session, include, requestOptions()),
         getLongTermMemory: id => sessionClient.getLongTermMemory(id, requestOptions()),
         bulkCreateLongTermMemories: request => sessionClient.bulkCreateLongTermMemories(request, requestOptions()),
       },
-      destinationId: digest(JSON.stringify([endpoint.origin, store])),
+      destinationId,
       session: {
-        append: request => sessionClient.addSessionEvent(request, requestOptions()),
+        namespaces,
+        append: ({ sessionId, ...body }) => sessionClient.addSessionEvent(sessionId, body, requestOptions()),
         read: session => sessionClient.getSessionMemory(session, true, requestOptions()),
       },
-      create: async memories => { await connectNative(); return unpack(await client.callTool({name: "create_long_term_memories", arguments: {memories}})); },
-      recall: async (owner, namespace, limit) => {
-        await connectNative();
-        const result = unpack(await client.callTool({name: "search_long_term_memory", arguments: {
-          owner_id: owner, namespace, topics: ["auto-capture"], limit,
-          sort_by: "updatedAt", sort_order: "desc",
-        }}));
-        if (!Array.isArray(result.memories)) throw new Error("Missing search results");
-        return result.memories;
+      create: async memories => {
+        const records = [];
+        for (const memory of memories) records.push({ memoryId: memory.id, text: memory.text, memoryType: memory.memory_type,
+          ownerId: memory.owner_id, namespaceId: await namespaces.ensure(memory.owner_id, memory.namespace),
+          sessionId: memory.session_id, topics: memory.topics });
+        const result = await sessionClient.bulkCreateLongTermMemories({ memories: records }, requestOptions());
+        return { created: result.created, errors: result.errors };
       },
+      recall: async (owner, namespace, limit) => (await searchProject(owner, namespace,
+        { limit, sortBy: LongTermMemorySearchSortBy.UpdatedAt, sortOrder: LongTermMemorySearchSortOrder.Desc },
+        { topics: { all: ["auto-capture"] } }))
+        .map(memory => ({ text: memory.text, id: memory.memoryId, sessionId: memory.sessionId, namespace })),
     };
-    const search = async (args: Parameters<import("./prompt-recall.js").PromptSearch>[0]) => {
-      await connectNative();
-      const result = unpack(await client.callTool({ name: "search_long_term_memory", arguments: args }, undefined, { timeout: 6000 }));
-      if (!Array.isArray(result.memories)) throw new Error("Missing search results");
-      return result.memories.filter((memory: {topics?: string[]}) => !memory.topics?.includes("automatic-checkpoint"));
-    };
+    const search: PromptSearch = async args => (await searchProject(args.owner_id, args.namespace,
+      { query: args.text, limit: args.limit, minScore: args.similarity_threshold }))
+      .filter(memory => !memory.topics?.includes("automatic-checkpoint"))
+      .map(memory => ({ text: memory.text, id: memory.memoryId }));
     if (mode === "check") {
       const resolved = scope(config, projectRoot, source, {hook_event_name: "SessionStart", session_id: marker!});
       const result = await verifyCheck(config, resolved, marker!, queue, storage, search, secrets, verifyOnly);
@@ -570,7 +569,8 @@ async function main() {
         if (sessionId && /^[A-Za-z0-9-]{1,64}$/.test(sessionId)) {
           try {
             const session = await storage.checkpoints!.getSessionMemory(sessionId, true);
-            if (session.ownerId !== resolved.owner || session.namespace !== resolved.namespace) throw new Error("Checkpoint scope mismatch");
+            const namespaceId = await namespaces.find(resolved.owner, resolved.namespace);
+            if (session.ownerId !== resolved.owner || !namespaceId || session.namespaceId !== namespaceId) throw new Error("Checkpoint scope mismatch");
             const checkpointScope = { ownerId: resolved.owner, namespace: resolved.namespace };
             const revisionId = automaticCheckpointId(checkpointScope, session, guardrails);
             const saved = await storage.checkpoints!.getLongTermMemory(revisionId);
@@ -602,7 +602,6 @@ async function main() {
     await saveRecall();
   } finally {
     if (!recallRecorded) await saveRecall();
-    await client.close();
   }
 }
 
