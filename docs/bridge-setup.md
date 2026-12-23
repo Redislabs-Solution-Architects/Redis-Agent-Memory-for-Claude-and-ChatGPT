@@ -34,7 +34,7 @@ AGENT_MEMORY_AGENT_ID=shared-agent
 # AGENT_MEMORY_REDIS_URL=rediss://ram-bridge:password@your-database-endpoint:port
 ```
 
-`AGENT_MEMORY_NAMESPACE_ID` is preferred. For an older store without namespace resources, set `AGENT_MEMORY_NAMESPACE=project-memory` instead. Never commit `.env`. Feature switches and the graph settings are described in [recall features](recall-features.md).
+Use a GA Redis Agent Memory store. Set `AGENT_MEMORY_NAMESPACE_ID` to an existing namespace resource ID, or set `AGENT_MEMORY_NAMESPACE=project-memory` to let the bridge resolve a label to a GA namespace. Never commit `.env`. Feature switches and the graph settings are described in [recall features](recall-features.md).
 
 ### 2. Build and verify
 
