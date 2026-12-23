@@ -8,6 +8,9 @@ Each diagram has a self-contained HTML source (inline SVG) and PNG exports that 
 | Shared memory through the native endpoint | [Handoff workflow](../handoff-workflow.md#architecture) | `architecture-native.html`, `architecture-native-dark.html` |
 | Session history and resume through the bridge | [Handoff workflow](../handoff-workflow.md#architecture) | `architecture-bridge.html`, `architecture-bridge-dark.html` |
 | Automatic session delivery | [Session capture](../session-capture.md) | `session-capture-pipeline.html`, `session-capture-pipeline-dark.html` |
+| Date-window recall | [Recall features](../recall-features.md#date-window-recall) | `date-window-recall.html`, `date-window-recall-dark.html` |
+| Concept graph in the store's database | [Recall features](../recall-features.md#concept-graph) | `graph-data-layout.html`, `graph-data-layout-dark.html` |
+| Importing an ICM export | [Importing memories](../importing-memories.md#icm) | `icm-import.html`, `icm-import-dark.html` |
 
 To change a diagram, edit both HTML variants, open them in a browser to check them, then re-export the PNGs from the `<svg>` element at 2x scale (for example with the diagram-design skill's export step). Keep labels short and keep the PNG next to its source with the same base name.
 

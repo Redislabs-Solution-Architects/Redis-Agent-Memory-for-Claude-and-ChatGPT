@@ -25,6 +25,11 @@ Tools are registered when the bridge starts, so restart it after changing a swit
 
 When a query names a period, `memory_search`, `resume_context`, and per-prompt recall run two searches: one limited to memories created in that period, and the usual one. Matches from the period come first and the usual matches follow, so a misread period can reorder results but cannot hide any. `memory_search` returns the period it used as `dateWindow`.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/date-window-recall-dark.png">
+  <img src="diagrams/date-window-recall.png" width="944" alt="A query with a date phrase runs a createdAt-filtered search and a plain search; windowed results come first, duplicates are removed, superseded memories are hidden, and concept context is added when the graph is on.">
+</picture>
+
 Recognized phrases, in English and French: today, yesterday, the day before yesterday, N days, weeks, or months ago, the last or past N days, weeks, or months, this or last week, month, or year, a month name with a year (`March 2024`), a month after a preposition (`in March`, `en mars`), and `in 2025`. Days are UTC days and weeks are ISO weeks. Phrases that can mean something else are ignored, such as `in 2048 chunks`, `Mars 2020 rover`, `the last week of the sprint`, and `this year's kernel`.
 
 The filter uses the service's creation time. Imported records count as created when they were written.
@@ -45,13 +50,24 @@ The graph keeps concepts (a service, module, decision, incident) and typed relat
 
 It lives in the same Redis database as the Agent Memory store, in plain hashes and sets, with no Redis module. The Agent Memory API exposes only that database's id, so the bridge needs its Redis URL as one more setting:
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/graph-data-layout-dark.png">
+  <img src="diagrams/graph-data-layout.png" width="944" alt="The concept tools write hashes and sets under the ram-bridge: prefix and one hash tag per scope, beside the Agent Memory store's own keys; a Lua script updates a link, its active edges and its history in one call.">
+</picture>
+
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `AGENT_MEMORY_GRAPH` or `features.graph` | off | Turns the graph on |
 | `AGENT_MEMORY_REDIS_URL` | unset | `redis://` or `rediss://` URL of the store's database; required when the graph is on |
 | `AGENT_MEMORY_KEY_PREFIX` | `ram-bridge:` | Prefix of every key the bridge writes |
 
-Give the bridge its own Redis user limited to that prefix, so it cannot touch the store's own keys, for example `ACL SETUSER ram-bridge on >PASSWORD ~ram-bridge:* +@read +@write +@scripting +@keyspace +@search`. Keep the URL, which carries the password, out of Git like the other settings.
+Give the bridge its own Redis user limited to that prefix, so it cannot read or change the store's own keys:
+
+```
+ACL SETUSER ram-bridge reset on >PASSWORD ~ram-bridge:* resetchannels -@all +@read +@write +@scripting +@search -@dangerous -scan -keys +ping +hello +client|setinfo
+```
+
+`-@dangerous` matters: `@write` alone includes `FLUSHALL` and `FLUSHDB`, which ignore key patterns. `SCAN` and `KEYS` are not needed, because a concept's history is kept in a set. Drop `+@search` on a database without the Query Engine (concept search then uses word match), and drop `+client|setinfo` before Redis 7.2. On Redis Cloud, put the same rule in a database role. `npm test` checks this rule on a throwaway local Redis, and `RAM_GRAPH_TEST_ACL_URL` runs the check as a user you created (see [verification](ai-native-sdlc/verification.md)). Keep the URL, which carries the password, out of Git like the other settings.
 
 | Tool | Use |
 | --- | --- |

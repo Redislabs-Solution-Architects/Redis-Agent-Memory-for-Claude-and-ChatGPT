@@ -50,6 +50,11 @@ npm run capture:import:icm -- --input icm.jsonl
 npm run capture:import:icm -- --input icm.jsonl --topic decisions --write
 ```
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/icm-import-dark.png">
+  <img src="diagrams/icm-import.png" width="944" alt="An ICM export is parsed and planned into redacted records with importance topics; without --write the plan is only previewed, with --write it is queued on disk and flushed to Redis Agent Memory.">
+</picture>
+
 Each ICM memory and each active fact becomes one record. Superseded facts, feedback, and embeddings are left out. Records carry the topics `icm-import`, `memory` or `fact`, `icm-<topic>`, and `importance-<level>` (critical, high, medium, or low); ICM topics starting with `preference` also get `preferences`. Startup ranking uses those topics: see [recall features](recall-features.md). `--topic TEXT` keeps ICM topics containing that text; `--conversation` does not apply. `--after` and `--before` use ICM's `created_at`.
 
 Redis Agent Memory sets each record's creation time when it is written, so an imported memory counts as new for date-window recall. Its original ICM date stays in the record text as `originalCreatedAt`. The ICM export does not include memoirs (ICM's concept graphs), so they are not imported. The watcher does not handle ICM exports.
