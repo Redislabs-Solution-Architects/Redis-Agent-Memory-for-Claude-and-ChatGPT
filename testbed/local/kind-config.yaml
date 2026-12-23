@@ -1,0 +1,24 @@
+# Single-node KinD cluster for the local Redis Iris (self-managed Agent Memory) testbed.
+#
+# up.sh creates NodePort Services (testbed-*) that copy the selectors of the chart's own
+# Services, and these mappings publish them on the host loopback interface only:
+#
+#   127.0.0.1:19000 -> Agent Memory Data Plane   (redis-agent-memory:9000)    AGENT_MEMORY_BASE_URL
+#   127.0.0.1:19100 -> Agent Memory Control Plane (redis-agent-memory-controlplane:9100, admin token)
+#   127.0.0.1:19200 -> Identity Service           (iris-identity-service:9200, control token)
+#   127.0.0.1:16379 -> Redis 8 behind store database "1" (metadata-db:6379)  AGENT_MEMORY_REDIS_URL
+#   127.0.0.1:18080 -> Iris console               (iris-ui:8080, Admin Token mode)
+#
+# If one of these host ports is taken, change hostPort here and the matching HOST_PORT_*
+# constant in common.sh, then recreate the cluster (./down.sh && ./up.sh). The
+# containerPort values are the NodePorts and must match the NODE_PORT_* constants in common.sh.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - {containerPort: 30900, hostPort: 19000, listenAddress: "127.0.0.1", protocol: TCP}
+      - {containerPort: 30910, hostPort: 19100, listenAddress: "127.0.0.1", protocol: TCP}
+      - {containerPort: 30920, hostPort: 19200, listenAddress: "127.0.0.1", protocol: TCP}
+      - {containerPort: 30637, hostPort: 16379, listenAddress: "127.0.0.1", protocol: TCP}
+      - {containerPort: 30880, hostPort: 18080, listenAddress: "127.0.0.1", protocol: TCP}

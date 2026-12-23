@@ -1,0 +1,4 @@
+# iris CLI profile for testbed/cloud. Holds no secrets: iris refuses keys in this file.
+# The Redis Cloud key pair comes from REDIS_CLOUD_API_KEY and REDIS_CLOUD_API_SECRET.
+[profiles.cloud]
+kind = "cloud"

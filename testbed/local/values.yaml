@@ -1,0 +1,22 @@
+# Testbed overlay for the redis-iris suite chart (redis-ai/redis-iris from https://helm.redis.io/ai).
+#
+# up.sh layers it LAST, after the chart's own local presets:
+#   -f <chart>/examples/quickstart-local.yaml          whole suite, Admin Token mode, noop models, 1 replica
+#   -f <chart>/examples/quickstart-local-openai.yaml   only when OPENAI_API_KEY is set: real embeddings
+#   -f testbed/local/values.yaml                       this file
+#   -f testbed/local/values-memory-only.yaml           only when IRIS_MEMORY_ONLY=1 (lighter, less tested)
+#
+# Secrets (license, Redis URLs, provider keys, admin tokens) are never written here: the chart's
+# scripts/quickstart-local.sh creates them as Kubernetes Secrets, and up.sh feeds it from .env.local.
+#
+# Source for each key: https://redis.io/docs/latest/operate/iris/agent-memory/self-managed/configuration/
+# and .../self-managed/deploy/ (Glean index of redis.io, read 2026-12-23).
+
+memory:
+  memory:
+    # The bridge resolves AGENT_MEMORY_NAMESPACE labels, and its live e2e tests create PERSONAL
+    # namespaces, through POST /iris/data/v1/agent-memory/stores/{storeId}/namespaces[/search].
+    # Self-managed Data Planes serve that lifecycle API only with this switch (documented default:
+    # false). Documented for the redis-iris chart; not yet exercised by this testbed on 1.1.2.
+    namespace_features:
+      api: true

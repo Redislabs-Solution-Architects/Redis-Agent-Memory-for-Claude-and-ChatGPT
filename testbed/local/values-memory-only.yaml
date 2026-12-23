@@ -1,0 +1,18 @@
+# Optional (IRIS_MEMORY_ONLY=1): install only Agent Memory, the Identity Service and the console.
+#
+# The suite docs say every service is on by default and "a disabled service needs none of its
+# values" (https://redis.io/docs/latest/operate/iris/self-managed/). The chart's own lint renders
+# the quickstart values with single products turned off, but Redis CI does not run this exact
+# combination on KinD, so the full preset (the default) is the verified path. The five Redis
+# Deployments that quickstart-local.sh starts are still created; only metadata-db is used here.
+global:
+  iris:
+    products:
+      playbook:
+        enabled: false
+      lens:
+        enabled: false
+      contextGateway:
+        enabled: false
+      intent:
+        enabled: false

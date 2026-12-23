@@ -54,7 +54,12 @@
     "claude-plugin:build": "node scripts/build-claude-plugin.mjs",
     "plugin:runtime": "node scripts/build-chatgpt-runtime.mjs",
     "capture:share-settings": "npm run build && node dist/src/capture-cli.js share-settings",
-    "test:e2e:codex-host": "python3 integration/codex-host-hooks.py"
+    "test:e2e:codex-host": "python3 integration/codex-host-hooks.py",
+    "testbed:local:up": "bash testbed/local/up.sh",
+    "testbed:local:status": "bash testbed/local/status.sh",
+    "testbed:local:down": "bash testbed/local/down.sh",
+    "testbed:cloud:up": "bash testbed/cloud/up.sh",
+    "testbed:cloud:down": "bash testbed/cloud/down.sh"
   },
   "engines": {
     "node": ">=20.12"

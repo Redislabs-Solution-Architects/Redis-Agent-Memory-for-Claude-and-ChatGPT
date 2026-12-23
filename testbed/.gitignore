@@ -1,0 +1,10 @@
+# Local testbed inputs and generated state. Never commit licenses, keys or tokens.
+local/.env.local
+local/.work/
+*.license
+*.key
+
+# testbed/cloud: inputs and generated state (keys, resource ids).
+cloud/.env.cloud
+cloud/.state.json
+cloud/.state.json.*
