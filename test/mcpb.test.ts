@@ -26,6 +26,7 @@ test("MCPB manifest packages the bridge with secure user configuration", async (
       "memory_append",
       "memory_get_session",
       "memory_search",
+      "memory_supersede",
       "checkpoint_save",
       "resume_context",
       "feedback_submit",

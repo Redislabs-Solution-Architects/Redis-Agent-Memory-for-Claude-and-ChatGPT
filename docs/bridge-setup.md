@@ -29,9 +29,12 @@ AGENT_MEMORY_API_KEY=your-store-api-key
 # AGENT_MEMORY_OWNER_ID=your-stable-user-id
 AGENT_MEMORY_NAMESPACE_ID=your-namespace-resource-id
 AGENT_MEMORY_AGENT_ID=shared-agent
+# Optional concept graph: Redis URL of the database behind the store.
+# AGENT_MEMORY_GRAPH=on
+# AGENT_MEMORY_REDIS_URL=rediss://ram-bridge:password@your-database-endpoint:port
 ```
 
-`AGENT_MEMORY_NAMESPACE_ID` is preferred. For an older store without namespace resources, set `AGENT_MEMORY_NAMESPACE=project-memory` instead. Never commit `.env`.
+`AGENT_MEMORY_NAMESPACE_ID` is preferred. For an older store without namespace resources, set `AGENT_MEMORY_NAMESPACE=project-memory` instead. Never commit `.env`. Feature switches and the graph settings are described in [recall features](recall-features.md).
 
 ### 2. Build and verify
 

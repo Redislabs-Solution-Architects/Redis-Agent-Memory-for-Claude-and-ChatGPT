@@ -46,3 +46,17 @@ For this documentation change, check relative links, real source/test paths, com
 names, and source defaults. Record the actual checks in the delivery report. Application
 tests are unnecessary unless code, manifests, generated runtimes, or behavior changes.
 Rollback removes these new documents and the README link; it requires no data migration.
+
+## ICM-inspired recall work (2026-12-23)
+
+Status: implemented on a branch, not released; live-store behaviour not yet measured.
+
+1. ICM importer, date-window recall, startup ranking, feature switches.
+2. Supersession (`memory_supersede`): tagged history, hidden from default search.
+3. Concept-graph prototype in the Agent Memory store's own database under a key
+   prefix, behind `AGENT_MEMORY_GRAPH` (off by default).
+
+Evidence: `test/recall-features.test.ts`, `test/graph.test.ts` (local Redis 7 word
+match; Redis 8 Query Engine path when `RAM_GRAPH_TEST_URL` is set), existing suites,
+package checks. Open: behaviour on a live Redis Cloud or Flex database, hook-path
+concept context, and multi-period relation history.

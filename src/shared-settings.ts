@@ -7,6 +7,8 @@ import { parseEnv } from "node:util";
 export const memorySettingKeys = [
   "AGENT_MEMORY_BASE_URL", "AGENT_MEMORY_STORE_ID", "AGENT_MEMORY_API_KEY",
   "AGENT_MEMORY_OWNER_ID", "AGENT_MEMORY_NAMESPACE_ID", "AGENT_MEMORY_NAMESPACE", "AGENT_MEMORY_AGENT_ID",
+  "AGENT_MEMORY_REDIS_URL", "AGENT_MEMORY_KEY_PREFIX", "AGENT_MEMORY_DATE_RECALL", "AGENT_MEMORY_STARTUP_RANKING",
+  "AGENT_MEMORY_SUPERSESSION", "AGENT_MEMORY_GRAPH",
 ] as const;
 const credentials = memorySettingKeys.slice(0, 3);
 const parseProjectEnv = (text: string): Record<string, string> => Object.fromEntries(

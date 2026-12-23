@@ -33,6 +33,7 @@ test("an MCP client can discover and call the bridge tools", async () => {
       "memory_get_session",
       "memory_health",
       "memory_search",
+      "memory_supersede",
       "resume_context",
     ],
   );
@@ -71,4 +72,24 @@ test("MCP read responses enforce configured and per-call budgets and page older 
     const invalid = await client.callTool({ name: "memory_search", arguments: { query: "retry", maxChars: 100001 } });
     assert.equal(invalid.isError, true);
   } finally { await client.close(); await server.close(); }
+});
+
+test("feature switches decide which optional tools the bridge registers", async () => {
+  const { featureDefaults } = await import("../src/features.js");
+  const { Telemetry } = await import("../src/telemetry.js");
+  const names = async (features: typeof featureDefaults) => {
+    const server = createServer({} as MemoryGateway, {}, new Telemetry("mcp"), features);
+    const client = new Client({ name: "bridge-test", version: "1.0.0" }, { capabilities: {} });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    const tools = (await client.listTools()).tools.map(tool => tool.name);
+    await client.close();
+    return tools;
+  };
+  const defaults = await names(featureDefaults);
+  assert(defaults.includes("memory_supersede") && !defaults.some(name => name.startsWith("concept_")));
+  const graph = await names({ ...featureDefaults, graph: true, supersession: false });
+  assert.deepEqual(graph.filter(name => name.startsWith("concept_")).sort(),
+    ["concept_history", "concept_link", "concept_neighbors", "concept_ontology", "concept_search", "concept_upsert"]);
+  assert(!graph.includes("memory_supersede"));
 });

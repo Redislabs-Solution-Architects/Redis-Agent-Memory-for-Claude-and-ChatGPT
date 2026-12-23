@@ -1,0 +1,67 @@
+# Recall features
+
+[Back to README](../README.md)
+
+Five optional features build on Redis Agent Memory: date-window recall, startup ranking, the ICM importer, supersession, and a concept graph. The ideas come from [ICM](https://github.com/rtk-ai/icm) (Apache-2.0); the graph adapts its memoir model.
+
+## Switches
+
+Each feature has a switch in `.memory-capture.json` and an environment variable. The environment variable wins, so an operator can override a checked-in project policy. Accepted values are `on`, `off`, `true`, `false`, `1`, and `0`.
+
+```json
+{ "features": { "dateRecall": true, "startupRanking": true, "supersession": true, "graph": false } }
+```
+
+| Feature | Environment variable | Default | Effect |
+| --- | --- | --- | --- |
+| `dateRecall` | `AGENT_MEMORY_DATE_RECALL` | on | Prefers memories created in the period a query names |
+| `startupRanking` | `AGENT_MEMORY_STARTUP_RANKING` | on | Ranks startup recall by importance and age |
+| `supersession` | `AGENT_MEMORY_SUPERSESSION` | on | Adds `memory_supersede`; hides superseded memories from default search |
+| `graph` | `AGENT_MEMORY_GRAPH` | off | Adds the `concept_*` tools and concept context in `memory_search` and `resume_context` |
+
+Tools are registered when the bridge starts, so restart it after changing a switch. The bridge reads `.memory-capture.json` from `MEMORY_CAPTURE_PROJECT_ROOT`, `CLAUDE_PROJECT_DIR`, or its working directory. Hooks read it from the project root.
+
+## Date-window recall
+
+When a query names a period, `memory_search`, `resume_context`, and per-prompt recall run two searches: one limited to memories created in that period, and the usual one. Matches from the period come first and the usual matches follow, so a misread period can reorder results but cannot hide any. `memory_search` returns the period it used as `dateWindow`.
+
+Recognized phrases, in English and French: today, yesterday, the day before yesterday, N days, weeks, or months ago, the last or past N days, weeks, or months, this or last week, month, or year, a month name with a year (`March 2024`), a month after a preposition (`in March`, `en mars`), and `in 2025`. Days are UTC days and weeks are ISO weeks. Phrases that can mean something else are ignored, such as `in 2048 chunks`, `Mars 2020 rover`, `the last week of the sprint`, and `this year's kernel`.
+
+The filter uses the service's creation time. Imported records count as created when they were written.
+
+## Startup ranking
+
+Startup recall still reads the most recently updated captured memories. With ranking on, it also reads memories tagged `importance-critical`, `importance-high`, or `preferences`, merges both lists, and orders them by importance weight (4 to 1) times an age factor that halves every 90 days for high, 30 for medium, and 7 for low. Critical memories do not fade, and preferences get a fixed bonus. Memories without an importance topic count as medium, so a store that never sets importance keeps its recency order. Prior-session checkpoint discovery still uses the recency list.
+
+Importance is a topic rather than an attribute because Redis Agent Memory attributes belong to custom memory types that a store must configure first. The ICM importer sets these topics. Any other writer can set them too.
+
+## Supersession
+
+`memory_supersede` tags an older memory instead of deleting or overwriting it. With `relation: "superseded_by"` the memory gets the topics `superseded` and `superseded-by-<id>` and leaves default `memory_search` and `resume_context` results; `includeHistory: true` shows it again. With `relation: "contradicts"` (which needs `by`) it gets `contradicted` and `contradicted-by-<id>` and stays in results, so the agent can see the conflict. Both memories must belong to the caller's owner and namespace. The update sends the record's revision, so a concurrent change is refused rather than overwritten.
+
+## Concept graph
+
+The graph keeps concepts (a service, module, decision, incident) and typed relations between them: `part_of`, `depends_on`, `related_to`, `contradicts`, `refines`, `alternative_to`, `caused_by`, `instance_of`, `superseded_by`. It is a prototype and is off by default.
+
+It lives in the same Redis database as the Agent Memory store, in plain hashes and sets, with no Redis module. The Agent Memory API exposes only that database's id, so the bridge needs its Redis URL as one more setting:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `AGENT_MEMORY_GRAPH` or `features.graph` | off | Turns the graph on |
+| `AGENT_MEMORY_REDIS_URL` | unset | `redis://` or `rediss://` URL of the store's database; required when the graph is on |
+| `AGENT_MEMORY_KEY_PREFIX` | `ram-bridge:` | Prefix of every key the bridge writes |
+
+Give the bridge its own Redis user limited to that prefix, so it cannot touch the store's own keys, for example `ACL SETUSER ram-bridge on >PASSWORD ~ram-bridge:* +@read +@write +@scripting +@keyspace +@search`. Keep the URL, which carries the password, out of Git like the other settings.
+
+| Tool | Use |
+| --- | --- |
+| `concept_upsert` | Create a concept, or refine one with the same name (case ignored); the revision counts refinements |
+| `concept_link` | Assert a relation, or end it with `invalidate: true`; ended relations stay as history |
+| `concept_neighbors` | Active relations and neighbours one or two hops away, at most 50 concepts |
+| `concept_search` | Concepts matching words in their name, definition, or labels |
+| `concept_history` | When each relation of a concept was asserted and ended, with provenance |
+| `concept_ontology` | Read or set allowed types (`type:<name>` labels) and `from:relation:to` rules, checked on write |
+
+With the graph on, `memory_search` and `resume_context` add `concepts`: up to three matching concepts, each with up to eight relations, within 2,000 characters. A graph outage leaves memory results unchanged. Per-prompt hook recall does not add concepts.
+
+Search uses the Query Engine when the database has it (an index named `<prefix>graph-concepts`), and otherwise a word match over at most 2,000 concepts per scope. Each owner and namespace has its own keys under one hash tag, so a clustered database keeps a scope on one shard. Concept names and definitions pass through the same redaction as memories. Re-asserting an ended relation reactivates it with a new date; earlier periods of the same relation are not kept separately. `concept_history` scans the scope's link keys, which is fine for a prototype but slow for very large graphs.
