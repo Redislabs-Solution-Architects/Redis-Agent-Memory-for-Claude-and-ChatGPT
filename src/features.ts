@@ -2,6 +2,8 @@
 // (`features`) and an environment variable; the environment wins so an operator
 // can override a checked-in project policy without editing it.
 import * as z from "zod/v4";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 export const featureNames = ["dateRecall", "startupRanking", "supersession", "graph"] as const;
 export type FeatureName = typeof featureNames[number];
@@ -39,4 +41,16 @@ export function resolveFeatures(policy: FeaturePolicy = {}, env: NodeJS.ProcessE
     resolved[name] = fromEnv ?? policy?.[name] ?? featureDefaults[name];
   }
   return resolved;
+}
+
+/** Features for a project: its `.memory-capture.json` policy, then the environment. */
+export function projectFeatures(env: NodeJS.ProcessEnv = process.env, root = env.MEMORY_CAPTURE_PROJECT_ROOT ?? env.CLAUDE_PROJECT_DIR ?? process.cwd()): Features {
+  let policy: FeaturePolicy;
+  try {
+    const parsed = JSON.parse(readFileSync(join(root, ".memory-capture.json"), "utf8"));
+    policy = featuresSchema.parse(parsed?.features);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  return resolveFeatures(policy, env);
 }

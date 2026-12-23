@@ -30,6 +30,8 @@ await build({
   target: "node20",
   sourcemap: false,
   legalComments: "none",
+  // The Redis client is CommonJS and requires Node built-ins at run time.
+  banner: { js: "import { createRequire as __bridgeCreateRequire } from \"node:module\"; const require = __bridgeCreateRequire(import.meta.url);" },
   logLevel: "info",
 });
 

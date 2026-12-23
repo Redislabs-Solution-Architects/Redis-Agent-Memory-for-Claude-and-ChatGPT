@@ -6,6 +6,8 @@ import { guardrailInstructions, type Guardrails } from "./privacy.js";
 import { feedbackSchema } from "./feedback.js";
 import { Telemetry, type Operation } from "./telemetry.js";
 import type { Checkpoint, MemoryGateway, MemoryScope } from "./memory.js";
+import { projectFeatures, type Features } from "./features.js";
+import { relations } from "./graph.js";
 
 const id = z
   .string()
@@ -64,7 +66,7 @@ function safely<T extends Record<string, unknown>>(
   return telemetry.observe(operation, handler).then(result).catch(errorResult);
 }
 
-export function createServer(gateway: MemoryGateway, guardrails: Guardrails = {}, telemetry = new Telemetry("mcp")): McpServer {
+export function createServer(gateway: MemoryGateway, guardrails: Guardrails = {}, telemetry = new Telemetry("mcp"), features: Features = projectFeatures()): McpServer {
   const server = new McpServer(
     { name: "redis-agent-memory", version: "0.1.14" },
     {
@@ -181,6 +183,82 @@ export function createServer(gateway: MemoryGateway, guardrails: Guardrails = {}
         }, input.maxChars),
       ),
   );
+
+  if (features.supersession) server.registerTool(
+    "memory_supersede",
+    {
+      title: "Mark a memory as superseded or contradicted",
+      description:
+        "Use when a newer decision replaces an older memory, or two memories conflict. The older memory is kept as history and tagged; superseded memories leave default memory_search results (includeHistory shows them), contradicted ones stay with a contradicted tag. Pass memory IDs from memory_search.",
+      inputSchema: {
+        memoryId: z.string().min(1).max(255).describe("The older memory"),
+        relation: z.enum(["superseded_by", "contradicts"]),
+        by: z.string().min(1).max(255).optional().describe("The newer or conflicting memory; required for contradicts"),
+        ...scopeSchema,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (input) =>
+      safely(telemetry, "memory_supersede", () =>
+        gateway.supersede({ ...scopeOf(input), memoryId: input.memoryId, relation: input.relation, by: input.by })),
+  );
+
+  if (features.graph) {
+    const name = z.string().min(1).max(200);
+    const relation = z.enum(relations);
+    const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+    server.registerTool("concept_upsert", {
+      title: "Save a concept",
+      description: "Use to record a durable concept of this project (a service, module, decision, incident) in the concept graph. The same name, case ignored, refines the concept and increases its revision. Labels such as type:service give it a type. Follow memory guardrails.",
+      inputSchema: {
+        name, definition: z.string().min(1).max(5_000),
+        labels: z.array(z.string().min(1).max(100)).max(20).optional(),
+        confidence: z.number().min(0).max(1).optional(),
+        sourceMemoryIds: z.array(z.string().min(1).max(255)).max(20).optional(),
+        ...scopeSchema,
+      },
+      annotations: write,
+    }, async (input) => safely(telemetry, "concept_upsert", () => gateway.conceptUpsert({ ...scopeOf(input), ...input })));
+    server.registerTool("concept_link", {
+      title: "Link two concepts",
+      description: `Use to assert a typed relation between two saved concepts (${relations.join(", ")}), or with invalidate: true to end one when it stops holding. Ended relations stay in concept_history.`,
+      inputSchema: { from: name, relation, to: name, weight: z.number().min(0).max(10).optional(),
+        provenance: z.string().min(1).max(255).optional().describe("Where this came from, such as session:<id> or memory:<id>"),
+        invalidate: z.boolean().default(false), ...scopeSchema },
+      annotations: { ...write, idempotentHint: true },
+    }, async (input) => safely(telemetry, "concept_link", () => gateway.conceptLink({ ...scopeOf(input), ...input })));
+    server.registerTool("concept_neighbors", {
+      title: "Read a concept's neighbourhood",
+      description: "Use to follow structure around a concept: its active relations and neighbours, one or two hops away, optionally one relation only. Bounded to 50 concepts.",
+      inputSchema: { name, depth: z.union([z.literal(1), z.literal(2)]).default(1), relation: relation.optional(), ...contextSchema, ...scopeSchema },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    }, async (input) => safely(telemetry, "concept_neighbors", () => read(() => gateway.conceptNeighbors({ ...scopeOf(input), ...input }), input.maxChars)));
+    server.registerTool("concept_search", {
+      title: "Find concepts",
+      description: "Use to find saved concepts by words in their name, definition, or labels. memory_search already appends matching concepts with their relations.",
+      inputSchema: { query: z.string().min(1).max(1_000), limit: z.number().int().min(1).max(20).default(5), ...contextSchema, ...scopeSchema },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    }, async (input) => safely(telemetry, "concept_search", () => read(() => gateway.conceptSearch({ ...scopeOf(input), ...input }), input.maxChars)));
+    server.registerTool("concept_history", {
+      title: "Read a concept's relation history",
+      description: "Use to see when a concept's relations were asserted and ended, with their provenance.",
+      inputSchema: { name, ...contextSchema, ...scopeSchema },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    }, async (input) => safely(telemetry, "concept_history", () => read(() => gateway.conceptHistory({ ...scopeOf(input), ...input }), input.maxChars)));
+    server.registerTool("concept_ontology", {
+      title: "Read or set the concept ontology",
+      description: "Omit ontology to read it. Set it only when the user asks to constrain concept types or relations; null removes it. Rules are checked when concepts and links are written.",
+      inputSchema: {
+        ontology: z.object({
+          types: z.array(z.string().min(1).max(100)).max(50).optional(),
+          requireType: z.boolean().optional(),
+          rules: z.array(z.object({ relation, from: z.string().max(100).optional(), to: z.string().max(100).optional() })).max(100).optional(),
+        }).nullable().optional(),
+        ...scopeSchema,
+      },
+      annotations: write,
+    }, async (input) => safely(telemetry, "concept_ontology", () => gateway.conceptOntology({ ...scopeOf(input), ontology: input.ontology })));
+  }
 
   server.registerTool(
     "checkpoint_save",

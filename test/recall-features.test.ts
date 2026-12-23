@@ -146,3 +146,46 @@ test("memory_search adds a createdAt filter only for the dated search and only w
   assert.equal(searches.length, 1);
   assert.equal(searches[0].filter.createdAt, undefined);
 });
+
+class SupersedeClient {
+  records = new Map<string, any>([
+    ["old", { memoryId: "old", ownerId: "owner", namespaceId: "ns", text: "Use MySQL", topics: ["auto-capture"], revision: "r1" }],
+    ["new", { memoryId: "new", ownerId: "owner", namespaceId: "ns", text: "Use Postgres", topics: [] }],
+    ["foreign", { memoryId: "foreign", ownerId: "someone-else", namespaceId: "ns", text: "x", topics: [] }],
+  ]);
+  updates: any[] = [];
+  async getLongTermMemory(id: string) {
+    const record = this.records.get(id);
+    if (!record) throw Object.assign(new Error("not found"), { statusCode: 404 });
+    return record;
+  }
+  async updateLongTermMemory(id: string, body: any) {
+    this.updates.push({ id, body });
+    const record = { ...this.records.get(id), ...body };
+    this.records.set(id, record);
+    return record;
+  }
+  async searchLongTermMemory() { return { items: [...this.records.values()].filter(record => record.ownerId === "owner") }; }
+}
+
+test("supersession tags the older memory, keeps it as history, and hides it from default search", async () => {
+  const client = new SupersedeClient();
+  const config: AppConfig = { baseUrl: "https://memory.example.test", storeId: "s", apiKey: "k", ownerId: "owner", namespaceId: "ns", agentId: "a" };
+  const gateway = new MemoryGateway(client as unknown as MemoryClient, config);
+  const result = await gateway.supersede({ memoryId: "old", by: "new", relation: "superseded_by" });
+  assert.deepEqual(result.topics, ["auto-capture", "superseded", "superseded-by-new"]);
+  assert.equal(client.updates[0].body.expectedRevision, "r1");
+  assert.deepEqual((await gateway.search({ query: "database" })).items?.map(item => item.memoryId), ["new"]);
+  assert.deepEqual((await gateway.search({ query: "database", includeHistory: true })).items?.map(item => item.memoryId), ["old", "new"]);
+
+  await gateway.supersede({ memoryId: "new", by: "old", relation: "contradicts" });
+  assert.ok(client.records.get("new").topics.includes("contradicted-by-old"));
+  await assert.rejects(gateway.supersede({ memoryId: "new", relation: "contradicts" }), /conflicts with/);
+  await assert.rejects(gateway.supersede({ memoryId: "foreign", by: "new", relation: "superseded_by" }), /No memory matches/);
+  await assert.rejects(gateway.supersede({ memoryId: "old", by: "foreign", relation: "superseded_by" }), /No memory matches/);
+  await assert.rejects(gateway.supersede({ memoryId: "old", by: "old", relation: "superseded_by" }), /itself/);
+
+  const off = new MemoryGateway(client as unknown as MemoryClient, { ...config, features: { ...featureDefaults, supersession: false } });
+  await assert.rejects(off.supersede({ memoryId: "old", by: "new", relation: "superseded_by" }), /disabled/);
+  assert.deepEqual((await off.search({ query: "database" })).items?.map(item => item.memoryId), ["old", "new"]);
+});

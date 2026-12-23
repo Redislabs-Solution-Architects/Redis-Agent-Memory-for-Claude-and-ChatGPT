@@ -39,6 +39,7 @@ try {
       "memory_get_session",
       "memory_health",
       "memory_search",
+      "memory_supersede",
       "resume_context",
     ],
   );

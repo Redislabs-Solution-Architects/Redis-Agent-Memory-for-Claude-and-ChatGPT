@@ -63,6 +63,7 @@
     "@redis-iris/agent-memory": "1.5.0",
     "fflate": "0.8.3",
     "posthog-node": "5.56.4",
+    "redis": "6.4.0",
     "zod": "4.6.7"
   },
   "devDependencies": {

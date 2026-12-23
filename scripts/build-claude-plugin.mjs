@@ -10,6 +10,8 @@ for (const [entry, name] of [["claude-plugin-entry.ts", "index.mjs"], ["claude-c
     bundle: true,
     // PostHog probes this optional peer for trace context; tracing is not enabled.
     external: ["@opentelemetry/api"], platform: "node", format: "esm", target: "node20", minify: true,
+    // The Redis client is CommonJS and requires Node built-ins at run time.
+    banner: { js: "import { createRequire as __bridgeCreateRequire } from \"node:module\"; const require = __bridgeCreateRequire(import.meta.url);" },
     sourcemap: false, legalComments: "none", write: false });
   const bytes = result.outputFiles[0].contents;
   if (process.argv.includes("--check")) {

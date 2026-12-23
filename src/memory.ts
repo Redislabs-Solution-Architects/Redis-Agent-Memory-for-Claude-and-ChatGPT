@@ -18,6 +18,8 @@ import type { AppConfig } from "./config.js";
 import { automaticCheckpointId, canonicalCheckpointId, evidenceCheckpoint } from "./automatic-checkpoint.js";
 import { namespaceResolver, type NamespaceClient, type NamespaceResolver } from "./namespace-resolver.js";
 import { preferDateWindow, type DateWindow } from "./temporal.js";
+import type { ConceptGraph, Ontology, Relation } from "./graph.js";
+import { sharedGraph, validRedisUrl } from "./graph-connection.js";
 
 export interface MemoryClient extends NamespaceClient {
   storeHealth(): Promise<StoreHealthResponseContent>;
@@ -41,6 +43,10 @@ export interface MemoryClient extends NamespaceClient {
     body?: UpdateLongTermMemoryRequestContent,
   ): Promise<UpdateLongTermMemoryResponseContent>;
 }
+
+export type SupersessionRelation = "superseded_by" | "contradicts";
+export const supersededTopic = "superseded";
+export const contradictedTopic = "contradicted";
 
 export type MemoryScope = {
   ownerId?: string;
@@ -99,7 +105,58 @@ export class MemoryGateway {
     private readonly client: MemoryClient,
     private readonly config: AppConfig,
     private readonly namespaces: NamespaceResolver = namespaceResolver(client),
+    private readonly graphFactory: (() => Promise<ConceptGraph>) | undefined = config.features?.graph
+      ? () => {
+        if (!config.redisUrl) throw new Error("The concept graph needs AGENT_MEMORY_REDIS_URL: the Redis URL of the database behind this Agent Memory store");
+        return sharedGraph(validRedisUrl(config.redisUrl), config.keyPrefix ?? "ram-bridge:");
+      }
+      : undefined,
   ) {}
+
+  private secrets(): string[] {
+    const password = this.config.redisUrl ? (() => { try { return decodeURIComponent(new URL(this.config.redisUrl!).password); } catch { return ""; } })() : "";
+    return [this.config.apiKey, ...(password ? [password] : [])];
+  }
+
+  // Graph scope is the same owner and namespace resource as memory scope.
+  private async graphScope(input: MemoryScope, write: boolean): Promise<{ graph: ConceptGraph; scope: string } | null> {
+    if (!this.graphFactory) throw new Error("The concept graph is disabled (AGENT_MEMORY_GRAPH or features.graph)");
+    const resolved = write ? await this.writeScope(input) : await this.readScope(input);
+    if (!resolved) return null;
+    return { graph: await this.graphFactory(), scope: `${resolved.ownerId}\u0000${resolved.namespaceId ?? ""}` };
+  }
+
+  async conceptUpsert(input: MemoryScope & { name: string; definition: string; labels?: string[]; confidence?: number; sourceMemoryIds?: string[] }) {
+    const target = (await this.graphScope(input, true))!;
+    const clean = (text: string) => redactSensitiveText(text, this.secrets(), this.config.guardrails);
+    return target.graph.upsertConcept(target.scope, { ...input, name: clean(input.name), definition: clean(input.definition), labels: input.labels?.map(clean) });
+  }
+
+  async conceptLink(input: MemoryScope & { from: string; relation: Relation; to: string; weight?: number; provenance?: string; invalidate?: boolean }) {
+    const target = (await this.graphScope(input, true))!;
+    return target.graph.link(target.scope, input);
+  }
+
+  async conceptNeighbors(input: MemoryScope & { name: string; depth?: 1 | 2; relation?: Relation }) {
+    const target = await this.graphScope(input, false);
+    return (target && await target.graph.neighbors(target.scope, input.name, input.depth ?? 1, input.relation)) ?? { concept: null, neighbors: [], links: [] };
+  }
+
+  async conceptSearch(input: MemoryScope & { query: string; limit?: number }) {
+    const target = await this.graphScope(input, false);
+    return { concepts: target ? await target.graph.search(target.scope, input.query, input.limit ?? 5) : [] };
+  }
+
+  async conceptHistory(input: MemoryScope & { name: string }) {
+    const target = await this.graphScope(input, false);
+    return { links: (target && await target.graph.history(target.scope, input.name)) ?? [] };
+  }
+
+  async conceptOntology(input: MemoryScope & { ontology?: Ontology | null }) {
+    const target = await this.graphScope(input, input.ontology !== undefined);
+    if (!target) return { ontology: null };
+    return { ontology: input.ontology === undefined ? await target.graph.getOntology(target.scope) : await target.graph.setOntology(target.scope, input.ontology) };
+  }
 
   contextChars() { return this.config.contextChars ?? 12000; }
 
@@ -161,7 +218,7 @@ export class MemoryGateway {
     return this.client.getSessionMemory(sessionId, includeSummarisedEvents);
   }
 
-  async search(input: SearchInput): Promise<SearchLongTermMemoryResponseContent & { dateWindow?: DateWindow }> {
+  async search(input: SearchInput): Promise<SearchLongTermMemoryResponseContent & { dateWindow?: DateWindow; concepts?: unknown[] }> {
     const scope = await this.readScope(input);
     if (!scope) return { items: [] };
     const filter: LongTermMemoryFilter = {
@@ -186,10 +243,44 @@ export class MemoryGateway {
       if (!createdAt) last = result;
       return result.items ?? [];
     });
-    const result = { ...last, items, ...(dateWindow ? { dateWindow } : {}) };
+    let concepts: unknown[] | undefined;
+    if (this.graphFactory) {
+      // Graph context is an addition: a graph outage must not fail memory recall.
+      try {
+        const graph = await this.graphFactory();
+        concepts = await graph.context(`${scope.ownerId}\u0000${scope.namespaceId ?? ""}`, input.query);
+      } catch { console.error("Redis graph: concept context unavailable; returning memories only."); }
+    }
+    const result = { ...last, items, ...(dateWindow ? { dateWindow } : {}), ...(concepts?.length ? { concepts } : {}) };
     // Automatic historical snapshots are never current guidance. resume_context
     // resolves the single current snapshot by authoritative session watermark.
-    return input.includeHistory ? result : { ...result, items: items.filter(item => !item.topics?.includes("automatic-checkpoint")) };
+    if (input.includeHistory) return result;
+    const hideSuperseded = this.config.features?.supersession !== false;
+    return { ...result, items: items.filter(item => !item.topics?.includes("automatic-checkpoint")
+      && !(hideSuperseded && item.topics?.includes(supersededTopic))) };
+  }
+
+  /**
+   * Mark an older memory as replaced by, or in conflict with, another one. The
+   * older memory is kept as history: only its topics change. Superseded
+   * memories leave default search results; contradicted ones stay, tagged.
+   */
+  async supersede(input: MemoryScope & { memoryId: string; by?: string; relation: SupersessionRelation }) {
+    if (this.config.features?.supersession === false) throw new Error("Supersession is disabled (AGENT_MEMORY_SUPERSESSION or features.supersession)");
+    if (input.relation === "contradicts" && !input.by) throw new Error("A contradiction needs the memory it conflicts with");
+    if (input.by === input.memoryId) throw new Error("A memory cannot supersede itself");
+    const scope = await this.readScope(input);
+    if (!scope) throw new Error("No memory matches this scope");
+    const inScope = (record: { ownerId?: string; namespaceId?: string }) => record.ownerId === scope.ownerId
+      && (!scope.namespaceId || record.namespaceId === scope.namespaceId);
+    const old = await this.client.getLongTermMemory(input.memoryId);
+    // Scope filters organize memories; they are checked here so one project cannot retag another's.
+    if (!inScope(old)) throw new Error("No memory matches this scope");
+    if (input.by && !inScope(await this.client.getLongTermMemory(input.by))) throw new Error("No memory matches this scope");
+    const [marker, pointer] = input.relation === "superseded_by" ? [supersededTopic, "superseded-by-"] : [contradictedTopic, "contradicted-by-"];
+    const topics = [...new Set([...(old.topics ?? []), marker, ...(input.by ? [`${pointer}${input.by}`] : [])])];
+    const updated = await this.client.updateLongTermMemory(input.memoryId, { topics, ...(old.revision ? { expectedRevision: old.revision } : {}) });
+    return { memoryId: input.memoryId, relation: input.relation, by: input.by ?? null, topics: updated.topics ?? topics };
   }
 
   checkpointId(sessionId: string, scope: MemoryScope = {}): string {

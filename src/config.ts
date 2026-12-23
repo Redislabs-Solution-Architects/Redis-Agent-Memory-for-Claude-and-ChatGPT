@@ -2,7 +2,7 @@ import { loadProjectGuardrails, type Guardrails } from "./privacy.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultOwnerId } from "./identity.js";
-import { resolveFeatures, type Features } from "./features.js";
+import { projectFeatures, type Features } from "./features.js";
 
 export type AppConfig = {
   contextChars?: number;
@@ -16,6 +16,10 @@ export type AppConfig = {
   namespaceId?: string;
   namespaceLabel?: string;
   agentId: string;
+  /** Redis URL of the database behind the Agent Memory store; used only by the graph. */
+  redisUrl?: string;
+  /** Prefix of every key the bridge writes in that database. */
+  keyPrefix?: string;
 };
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -34,15 +38,13 @@ function optional(env: NodeJS.ProcessEnv, name: string): string | undefined {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const root = env.MEMORY_CAPTURE_PROJECT_ROOT ?? env.CLAUDE_PROJECT_DIR ?? process.cwd();
   let automaticCheckpoints = true;
-  let featurePolicy: Record<string, unknown> | undefined;
   try {
     const policy = JSON.parse(readFileSync(join(root, ".memory-capture.json"), "utf8"));
     automaticCheckpoints = policy.enabled !== false && policy.automaticCheckpoints !== false;
-    featurePolicy = policy.features && typeof policy.features === "object" ? policy.features : undefined;
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   return {
     automaticCheckpoints,
-    features: resolveFeatures(featurePolicy as Parameters<typeof resolveFeatures>[0], env),
+    features: projectFeatures(env, root),
     contextChars: contextChars(env.AGENT_MEMORY_CONTEXT_CHARS),
     guardrails: loadProjectGuardrails(env.MEMORY_CAPTURE_PROJECT_ROOT ?? env.CLAUDE_PROJECT_DIR ?? process.cwd()),
     baseUrl: required(env, "AGENT_MEMORY_BASE_URL").replace(/\/+$/, ""),
@@ -52,6 +54,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     namespaceId: optional(env, "AGENT_MEMORY_NAMESPACE_ID"),
     namespaceLabel: optional(env, "AGENT_MEMORY_NAMESPACE"),
     agentId: optional(env, "AGENT_MEMORY_AGENT_ID") ?? "shared-agent",
+    redisUrl: optional(env, "AGENT_MEMORY_REDIS_URL"),
+    keyPrefix: keyPrefix(optional(env, "AGENT_MEMORY_KEY_PREFIX")),
   };
 }
 
@@ -59,4 +63,9 @@ function contextChars(value?: string): number {
   const chars = value === undefined ? 12000 : Number(value);
   if (!Number.isInteger(chars) || chars < 1024 || chars > 100000) throw new Error("AGENT_MEMORY_CONTEXT_CHARS must be an integer from 1024 to 100000");
   return chars;
+}
+
+function keyPrefix(value = "ram-bridge:"): string {
+  if (!/^[A-Za-z0-9:_-]{1,64}$/.test(value)) throw new Error("AGENT_MEMORY_KEY_PREFIX must be 1 to 64 letters, numbers, colons, dashes, or underscores");
+  return value;
 }

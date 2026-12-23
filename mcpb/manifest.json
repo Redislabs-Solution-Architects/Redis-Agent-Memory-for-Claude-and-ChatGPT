@@ -97,6 +97,10 @@
       "description": "Search owner- and namespace-scoped durable memories."
     },
     {
+      "name": "memory_supersede",
+      "description": "Tag an older memory as superseded or contradicted, keeping it as history."
+    },
+    {
       "name": "checkpoint_save",
       "description": "Create or update the durable checkpoint for a task session."
     },

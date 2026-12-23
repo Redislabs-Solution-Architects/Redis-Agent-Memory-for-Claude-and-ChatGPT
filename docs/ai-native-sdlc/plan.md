@@ -49,11 +49,14 @@ Rollback removes these new documents and the README link; it requires no data mi
 
 ## ICM-inspired recall work (2026-12-23)
 
-Status: phase 1 implemented on a branch; phases 2 and 3 planned.
+Status: implemented on a branch, not released; live-store behaviour not yet measured.
 
-1. Phase 1, done: ICM importer, date-window recall, startup ranking, feature switches.
-   Evidence: `test/recall-features.test.ts`, existing suites, package checks.
-2. Phase 2, planned: supersession (`superseded_by`, `contradicts`) kept as history.
-3. Phase 3, planned: concept-graph prototype stored in the Redis Agent Memory store's
-   own database under a configurable key prefix, behind `AGENT_MEMORY_GRAPH` (off by
-   default). It needs that database's Redis URL because the service exposes only its id.
+1. ICM importer, date-window recall, startup ranking, feature switches.
+2. Supersession (`memory_supersede`): tagged history, hidden from default search.
+3. Concept-graph prototype in the Agent Memory store's own database under a key
+   prefix, behind `AGENT_MEMORY_GRAPH` (off by default).
+
+Evidence: `test/recall-features.test.ts`, `test/graph.test.ts` (local Redis 7 word
+match; Redis 8 Query Engine path when `RAM_GRAPH_TEST_URL` is set), existing suites,
+package checks. Open: behaviour on a live Redis Cloud or Flex database, hook-path
+concept context, and multi-period relation history.

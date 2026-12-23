@@ -25,6 +25,9 @@ Zod `4.6.7`, PostHog Node `5.56.4`, and fflate `0.8.3`.
 
 The bridge exposes six memory tools: `memory_health`, `memory_append`,
 `memory_get_session`, `memory_search`, `checkpoint_save`, and `resume_context`.
+With supersession on (default) it adds `memory_supersede`; with the graph on
+(default off) it adds `concept_upsert`, `concept_link`, `concept_neighbors`,
+`concept_search`, `concept_history`, and `concept_ontology`.
 It also exposes `feedback_submit`; the Claude plugin adds `memory_setup`.
 The native remote service has a separate tool contract; do not assume bridge names
 exist on it. See [native tools](../native-tools.md).
@@ -69,9 +72,13 @@ winning ([features.ts](../../src/features.ts)). A named period adds a second,
 dropped ([temporal.ts](../../src/temporal.ts)). Startup ranking merges recency recall
 with `importance-critical`, `importance-high`, and `preferences` topics
 ([importance.ts](../../src/importance.ts)). `import-icm` plans ICM exports into
-compatibility records ([icm-import.ts](../../src/icm-import.ts)). Tests cover parsing,
-filter construction, ranking, and planning; retrieval quality against a live store is
-not measured. See [recall features](../recall-features.md).
+compatibility records ([icm-import.ts](../../src/icm-import.ts)). Supersession tags
+records through the service's update with their revision. The concept graph
+([graph.ts](../../src/graph.ts)) uses plain Redis keys under `AGENT_MEMORY_KEY_PREFIX`
+in the store's database, reached through `AGENT_MEMORY_REDIS_URL`. Tests cover parsing,
+filter construction, ranking, planning, supersession with a fake client, and the graph
+against a local Redis; retrieval quality against a live store is not measured. See
+[recall features](../recall-features.md).
 
 ## Privacy, configuration, and bounded context
 
