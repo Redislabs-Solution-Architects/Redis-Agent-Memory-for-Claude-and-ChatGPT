@@ -40,6 +40,20 @@ npm run capture:import:chatgpt -- --input /path/to/chatgpt-export.zip
 npm run capture:import:chatgpt -- --input /path/to/chatgpt-export.zip --write
 ```
 
+## ICM
+
+Accepted input: a snapshot written by [ICM](https://github.com/rtk-ai/icm)'s `icm export`, in its JSONL (default) or JSON format.
+
+```sh
+icm export --output icm.jsonl
+npm run capture:import:icm -- --input icm.jsonl
+npm run capture:import:icm -- --input icm.jsonl --topic decisions --write
+```
+
+Each ICM memory and each active fact becomes one record. Superseded facts, feedback, and embeddings are left out. Records carry the topics `icm-import`, `memory` or `fact`, `icm-<topic>`, and `importance-<level>` (critical, high, medium, or low); ICM topics starting with `preference` also get `preferences`. Startup ranking uses those topics: see [recall features](recall-features.md). `--topic TEXT` keeps ICM topics containing that text; `--conversation` does not apply. `--after` and `--before` use ICM's `created_at`.
+
+Redis Agent Memory sets each record's creation time when it is written, so an imported memory counts as new for date-window recall. Its original ICM date stays in the record text as `originalCreatedAt`. The ICM export does not include memoirs (ICM's concept graphs), so they are not imported. The watcher does not handle ICM exports.
+
 Export formats are provider-owned and may change. The importer validates recognized files and fails closed when it cannot find supported data; preview every export before writing.
 
 ## Automatically import downloaded exports

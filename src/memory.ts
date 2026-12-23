@@ -17,6 +17,7 @@ import { FilterConjunction, MessageRole } from "@redis-iris/agent-memory/models"
 import type { AppConfig } from "./config.js";
 import { automaticCheckpointId, canonicalCheckpointId, evidenceCheckpoint } from "./automatic-checkpoint.js";
 import { namespaceResolver, type NamespaceClient, type NamespaceResolver } from "./namespace-resolver.js";
+import { preferDateWindow, type DateWindow } from "./temporal.js";
 
 export interface MemoryClient extends NamespaceClient {
   storeHealth(): Promise<StoreHealthResponseContent>;
@@ -160,7 +161,7 @@ export class MemoryGateway {
     return this.client.getSessionMemory(sessionId, includeSummarisedEvents);
   }
 
-  async search(input: SearchInput): Promise<SearchLongTermMemoryResponseContent> {
+  async search(input: SearchInput): Promise<SearchLongTermMemoryResponseContent & { dateWindow?: DateWindow }> {
     const scope = await this.readScope(input);
     if (!scope) return { items: [] };
     const filter: LongTermMemoryFilter = {
@@ -173,15 +174,22 @@ export class MemoryGateway {
     }
     if (input.topics?.length) filter.topics = { all: input.topics };
 
-    const result = await this.client.searchLongTermMemory({
-      query: input.query,
-      filter,
-      limit: input.limit ?? 8,
-      minScore: input.similarityThreshold ?? 0.65,
+    const limit = input.limit ?? 8;
+    let last: SearchLongTermMemoryResponseContent = { items: [] };
+    const { items, dateWindow } = await preferDateWindow(input.query, this.config.features?.dateRecall ?? true, limit, async createdAt => {
+      const result = await this.client.searchLongTermMemory({
+        query: input.query,
+        filter: createdAt ? { ...filter, createdAt } : filter,
+        limit,
+        minScore: input.similarityThreshold ?? 0.65,
+      });
+      if (!createdAt) last = result;
+      return result.items ?? [];
     });
+    const result = { ...last, items, ...(dateWindow ? { dateWindow } : {}) };
     // Automatic historical snapshots are never current guidance. resume_context
     // resolves the single current snapshot by authoritative session watermark.
-    return input.includeHistory ? result : { ...result, items: (result.items ?? []).filter(item => !item.topics?.includes("automatic-checkpoint")) };
+    return input.includeHistory ? result : { ...result, items: items.filter(item => !item.topics?.includes("automatic-checkpoint")) };
   }
 
   checkpointId(sessionId: string, scope: MemoryScope = {}): string {

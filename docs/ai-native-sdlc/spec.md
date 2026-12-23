@@ -60,6 +60,19 @@ precedence. `derived-not-persisted` is a read result, not an acknowledged save.
 Generation quotes evidence without another model provider; service extraction and
 summarization remain separate. See [checkpoints](../automatic-checkpoints.md).
 
+## Recall features (added 2026-12-23)
+
+Date-window recall and startup ranking are on by default and switchable through
+`.memory-capture.json` `features` or `AGENT_MEMORY_*` variables, the environment
+winning ([features.ts](../../src/features.ts)). A named period adds a second,
+`createdAt`-filtered search whose matches come first; unfiltered matches are never
+dropped ([temporal.ts](../../src/temporal.ts)). Startup ranking merges recency recall
+with `importance-critical`, `importance-high`, and `preferences` topics
+([importance.ts](../../src/importance.ts)). `import-icm` plans ICM exports into
+compatibility records ([icm-import.ts](../../src/icm-import.ts)). Tests cover parsing,
+filter construction, ranking, and planning; retrieval quality against a live store is
+not measured. See [recall features](../recall-features.md).
+
 ## Privacy, configuration, and bounded context
 
 Required bridge settings are `AGENT_MEMORY_BASE_URL`, `AGENT_MEMORY_STORE_ID`, and

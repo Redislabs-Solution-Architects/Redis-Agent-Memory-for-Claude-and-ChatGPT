@@ -8,7 +8,7 @@ export type Surface = "mcp" | "claude-plugin" | "capture";
 export type Operation = "memory_health" | "memory_append" | "memory_get_session" |
   "memory_search" | "checkpoint_save" | "resume_context" | "memory_setup" |
   "share-settings" | "configure" | "install" | "uninstall" | "help" | "doctor" |
-  "status" | "flush" | "import-claude" | "import-chatgpt" | "watch-imports" | "hook" | "unknown" |
+  "status" | "flush" | "import-claude" | "import-chatgpt" | "import-icm" | "watch-imports" | "hook" | "unknown" |
   "prompt_recall" | "queue_flush" | "startup" | "runtime" | "feedback_submit" | "feedback" | "check";
 type Properties = Record<string, string | number | boolean>;
 

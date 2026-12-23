@@ -2,10 +2,12 @@ import { loadProjectGuardrails, type Guardrails } from "./privacy.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultOwnerId } from "./identity.js";
+import { resolveFeatures, type Features } from "./features.js";
 
 export type AppConfig = {
   contextChars?: number;
   automaticCheckpoints?: boolean;
+  features?: Features;
   guardrails?: Guardrails;
   baseUrl: string;
   storeId: string;
@@ -32,12 +34,15 @@ function optional(env: NodeJS.ProcessEnv, name: string): string | undefined {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const root = env.MEMORY_CAPTURE_PROJECT_ROOT ?? env.CLAUDE_PROJECT_DIR ?? process.cwd();
   let automaticCheckpoints = true;
+  let featurePolicy: Record<string, unknown> | undefined;
   try {
     const policy = JSON.parse(readFileSync(join(root, ".memory-capture.json"), "utf8"));
     automaticCheckpoints = policy.enabled !== false && policy.automaticCheckpoints !== false;
+    featurePolicy = policy.features && typeof policy.features === "object" ? policy.features : undefined;
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   return {
     automaticCheckpoints,
+    features: resolveFeatures(featurePolicy as Parameters<typeof resolveFeatures>[0], env),
     contextChars: contextChars(env.AGENT_MEMORY_CONTEXT_CHARS),
     guardrails: loadProjectGuardrails(env.MEMORY_CAPTURE_PROJECT_ROOT ?? env.CLAUDE_PROJECT_DIR ?? process.cwd()),
     baseUrl: required(env, "AGENT_MEMORY_BASE_URL").replace(/\/+$/, ""),

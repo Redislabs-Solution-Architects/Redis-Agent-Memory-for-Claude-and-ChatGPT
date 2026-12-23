@@ -7,6 +7,7 @@ import { defaultOwnerId } from "./identity.js";
 import { projectIdentity } from "./project-identity.js";
 export { projectNamespace } from "./project-identity.js";
 import * as z from "zod/v4";
+import { featuresSchema } from "./features.js";
 import { observation, observationAllowed, observationConfigSchema, type HookInput, type ObservationConfig } from "./hook-observations.js";
 import { deliverSession, sessionRequest, SessionCaptureError, type SessionCapture, type SessionCaptureTransport } from "./session-capture.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -26,6 +27,7 @@ export const captureConfigSchema = z.object({
   compatibilityCapture: z.boolean().default(true),
   automaticCheckpoints: z.boolean().default(true),
   observations: observationConfigSchema,
+  features: featuresSchema,
   startupContextChars: z.number().int().min(1024).max(100000).default(18000),
   promptContextChars: z.number().int().min(1024).max(100000).default(5400),
   recallLimit: z.number().int().min(0).max(20).default(6),
@@ -52,7 +54,7 @@ export interface CaptureTransport {
   checkpoints?: CheckpointStore;
   /** Writes compatibility records; the transport resolves each project label to its namespace. */
   create(memories: CapturedMemory[]): Promise<{ created: string[]; errors?: unknown[] | null }>;
-  recall(owner: string, namespace: string, limit: number): Promise<Array<{ text: string; id?: string; session_id?: string; sessionId?: string; namespace?: string }>>;
+  recall(owner: string, namespace: string, limit: number): Promise<Array<{ text: string; id?: string; session_id?: string; sessionId?: string; namespace?: string; topics?: string[]; updatedAt?: Date }>>;
 }
 
 export function digest(value: string): string {
