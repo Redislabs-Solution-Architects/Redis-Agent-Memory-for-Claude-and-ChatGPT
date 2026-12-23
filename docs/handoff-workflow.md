@@ -41,40 +41,17 @@ Save regularly: if a usage limit interrupts an agent before its next checkpoint,
 
 Capture hooks and optional native tools share long-term memory through the native endpoint:
 
-```mermaid
-flowchart TD
-    Claude[Claude Code] -->|MCP over HTTPS with bearer authentication| Native[Redis Agent Memory native MCP endpoint]
-    Codex[Codex] -->|MCP over HTTPS with bearer authentication| Native
-    Native --> Memories[Shared long-term memory in Redis]
-    Claude -->|Read and edit files| Repo[Shared repository and Git state]
-    Codex -->|Read and edit files| Repo
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/architecture-native-dark.png">
+  <img src="diagrams/architecture-native.png" width="880" alt="Architecture: Claude Code and Codex each call the Redis Agent Memory native MCP endpoint over HTTPS with a bearer API key. The endpoint reads and writes one shared long-term memory. Both clients read and edit the same repository.">
+</picture>
 
 The optional bridge adds session history and structured resume tools through the Redis SDK:
 
-```mermaid
-flowchart TD
-    Claude[Claude Code] -->|MCP over stdio| ClaudeBridge[Local bridge process]
-    Codex[Codex] -->|MCP over stdio| CodexBridge[Local bridge process]
-
-    subgraph Bridge[Same bridge implementation and Redis configuration]
-        ClaudeBridge
-        CodexBridge
-    end
-
-    ClaudeBridge -->|Official Redis SDK over HTTPS| RAM[Redis Agent Memory service]
-    CodexBridge -->|Official Redis SDK over HTTPS| RAM
-
-    subgraph Redis[Shared memory in Redis]
-        RAM --> Sessions[Session events and optional summary]
-        RAM --> Checkpoints[Canonical task checkpoint]
-        RAM --> Memories[Searchable long-term memories]
-        Sessions -.->|Background extraction when enabled| Memories
-    end
-
-    Claude -->|Read and edit files| Repo[Shared repository and Git state]
-    Codex -->|Read and edit files| Repo
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/architecture-bridge-dark.png">
+  <img src="diagrams/architecture-bridge.png" width="880" alt="Architecture: Claude Code and Codex each launch their own local bridge over stdio. Both bridges call one Redis Agent Memory store through the official SDK over HTTPS. The store holds ordered session events, the canonical task checkpoint, and searchable long-term memories; optional background extraction turns session events into long-term memories.">
+</picture>
 
 Each client launches its own local bridge process. Both processes use the same Redis Agent Memory endpoint and store, with matching owner and namespace settings. A shared task session ID links the work across clients.
 

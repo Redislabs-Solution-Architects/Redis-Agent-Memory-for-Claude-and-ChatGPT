@@ -36,26 +36,10 @@ Later, you open ChatGPT and ask:
 
 ChatGPT recalls the decision and explains that implementing the seven-attempt limit is next. You can keep working without retelling the earlier discussion.
 
-```mermaid
-sequenceDiagram
-    actor User
-    participant Claude as Claude Desktop
-    participant ChatGPT as ChatGPT Desktop
-    participant Memory as Redis Agent Memory Server
-
-    User->>Claude: Help me decide how checkout retries should work
-    Claude-->>User: Let's allow up to seven attempts
-    User->>Claude: Remember that decision and save what to do next
-    Claude->>Memory: Save decision and next steps
-    Memory-->>Claude: Progress saved
-    Claude-->>User: Saved. Next step is to implement the seven-attempt limit
-    Note over User,ChatGPT: Later, the user switches to ChatGPT
-    User->>ChatGPT: Pick up the checkout retry task from my saved progress
-    ChatGPT->>Memory: Retrieve saved checkout retry progress
-    Memory-->>ChatGPT: Seven attempts agreed. Implementation is next
-    ChatGPT-->>User: We agreed on seven attempts. Implementation is next
-    User->>ChatGPT: Let's continue from there
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/handoff-sequence-dark.png">
+  <img src="docs/diagrams/handoff-sequence.png" width="800" alt="Sequence: you agree on seven retry attempts in Claude Desktop, which saves the decision to Redis Agent Memory. Later, ChatGPT Desktop fetches that progress and tells you implementation is next.">
+</picture>
 
 ### Keep going when you reach a usage limit
 

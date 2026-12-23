@@ -4,6 +4,11 @@ Configured local Claude Code and local ChatGPT/Codex projects now deliver new ca
 
 The pipeline is privacy filtering → one durable local queue → ordered session append → compatibility long-term message delivery. A failed session append stays queued rather than falling back to long-term-only delivery. A compatibility failure after session acceptance retries without appending that session event again. Neither path creates a handoff checkpoint; #68 tracks that work.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/session-capture-pipeline-dark.png">
+  <img src="diagrams/session-capture-pipeline.png" width="944" alt="Pipeline: a hook event passes the privacy filter into a durable local queue, is appended to the ordered Redis session through the SDK, and then becomes a compatibility long-term record. A failed append or a failed long-term write stays in the queue and is retried; an accepted session append is not sent again.">
+</picture>
+
 ## Configuration and identity
 
 These defaults apply without rewriting existing `.memory-capture.json` files:
