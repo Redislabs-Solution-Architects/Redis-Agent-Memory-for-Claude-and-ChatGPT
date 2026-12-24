@@ -97,6 +97,9 @@ export function sanitizeMemory<T>(value: T, secrets: string[] = [], guardrails: 
   const enabled = enabledLabels(policy);
   const sensitiveKey = enabled ? new RegExp("^(?:" + enabled + ")$", "i") : /(?!)/;
   if (typeof value === "string") return redactSensitiveText(value, secrets, guardrails) as T;
+  if (typeof value === "number" && redactSensitiveText(String(value), secrets, guardrails) !== String(value)) {
+    return "[REDACTED]" as T;
+  }
   if (Array.isArray(value)) return value.map(item => sanitizeMemory(item, secrets, guardrails)) as T;
   if (value && typeof value === "object") {
     return Object.fromEntries(Object.entries(value).filter(([key]) => !policy.omitFields.includes(key as typeof policy.omitFields[number])).map(([key, item]) => [

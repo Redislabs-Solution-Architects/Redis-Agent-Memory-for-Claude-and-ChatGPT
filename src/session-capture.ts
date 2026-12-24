@@ -30,8 +30,12 @@ export function sessionRequest(memory: CapturedMemory, session: SessionCapture, 
   if (observation && (!session.observations || !["PostToolUse", "PostToolUseFailure", "SubagentStop", "TaskCompleted"].includes(envelope.eventType))) return null;
   if (!["USER", "ASSISTANT", "OBSERVATION"].includes(envelope.role) || typeof envelope.content !== "string") throw new Error("Invalid queued capture role/content");
   const { content, role, ...provenance } = envelope;
-  const metadata = sanitizeMemory({ ...provenance, captureId: memory.id, captureGroup: session.eventGroup,
-    captureSequence: sequence, captureKind: observation ? "observation" : "conversation" }, secrets, guardrails);
+  const metadata = {
+    ...sanitizeMemory({ ...provenance, captureId: memory.id, captureGroup: session.eventGroup }, secrets, guardrails),
+    // The queue generates a 16-digit ordering number independently of event content.
+    ...sanitizeMemory({ captureSequence: sequence, captureKind: observation ? "observation" : "conversation" },
+      secrets, { ...guardrails, redact: { ...guardrails.redact, financial: false } }),
+  };
   if (metadata.captureId !== memory.id) throw new Error("Privacy policy prevents required session capture identity");
   return {
     sessionId: memory.session_id,
