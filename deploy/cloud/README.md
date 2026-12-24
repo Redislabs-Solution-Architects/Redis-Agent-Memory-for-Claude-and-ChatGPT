@@ -1,17 +1,18 @@
-# Redis Cloud test platform
+# Redis Cloud deployment
 
 One command provisions a Redis Cloud database and a Redis Agent Memory store for
-this bridge, then writes `.env.testbed` at the repository root. A second command
-deletes what the first one created.
+this bridge, then writes `.env.deploy` at the repository root. Use it for
+everyday memory (`deploy/use.sh`) or as the target of the live e2e tests
+(`deploy/with-env.sh`). A second command deletes what the first one created.
 
 ```sh
-cp testbed/cloud/env.cloud.example testbed/cloud/.env.cloud
-chmod 600 testbed/cloud/.env.cloud     # then fill in the Redis Cloud key pair
+cp deploy/cloud/env.cloud.example deploy/cloud/.env.cloud
+chmod 600 deploy/cloud/.env.cloud     # then fill in the Redis Cloud key pair
 npm ci                                  # lets up.sh create the bridge namespace
-testbed/cloud/up.sh
-set -a; . ./.env.testbed; set +a
-npm run test:e2e:sessions               # or another live check; see docs/ai-native-sdlc/verification.md
-testbed/cloud/down.sh
+deploy/cloud/up.sh
+deploy/use.sh                           # everyday use: point this checkout's .env at it
+deploy/with-env.sh npm run test:e2e:sessions   # or run a live check against it
+deploy/cloud/down.sh
 ```
 
 ## Cost
@@ -45,8 +46,8 @@ Creating Redis Cloud resources can cost money. Read this before you run `up.sh`.
 ## What up.sh does
 
 1. Database (`redisctl`):
-   - free: `redisctl cloud workflow quick-database --name <TESTBED_NAME>` creates or
-     reuses subscription `redisctl-<TESTBED_NAME>` on the free plan and its database.
+   - free: `redisctl cloud workflow quick-database --name <DEPLOY_NAME>` creates or
+     reuses subscription `redisctl-<DEPLOY_NAME>` on the free plan and its database.
    - paid: `redisctl cloud fixed-subscription create --plan-id ... --payment-method-id ... --wait`,
      then `redisctl cloud fixed-database create <sub> --data '{"name":...,"redisVersion":...}' --wait`.
      The version is the newest non-preview one from
@@ -55,20 +56,20 @@ Creating Redis Cloud resources can cost money. Read this before you run `up.sh`.
      (or quick-database) into a private temporary file, never stdout.
 2. Store and key (`iris`): waits until `iris agent-memory databases list` reports the
    database ready and eligible, then runs
-   `iris agent-memory service create --name <TESTBED_NAME> --database-id <id> --write-env <tmp> --expires <AGENT_KEY_EXPIRES>`,
+   `iris agent-memory service create --name <DEPLOY_NAME> --database-id <id> --write-env <tmp> --expires <AGENT_KEY_EXPIRES>`,
    which creates the store and mints its agent key. A re-run mints a new key
    with `iris agent-memory service key`. `CLOUD_STORE_MODE=manual` takes the
    store ID, endpoint and key you created in the console instead.
 3. Health: `iris agent-memory health` with the new key.
 4. Namespace: `namespace.mjs ensure` creates the owner's personal namespace the
    same way `src/namespace-resolver.ts` does, using the SDK in `node_modules`.
-5. Writes `.env.testbed` (mode 0600): `AGENT_MEMORY_BASE_URL`, `AGENT_MEMORY_STORE_ID`,
+5. Writes `.env.deploy` (mode 0600): `AGENT_MEMORY_BASE_URL`, `AGENT_MEMORY_STORE_ID`,
    `AGENT_MEMORY_API_KEY`, `AGENT_MEMORY_OWNER_ID`, `AGENT_MEMORY_NAMESPACE_ID`,
    `AGENT_MEMORY_NAMESPACE`, `AGENT_MEMORY_AGENT_ID`, and `AGENT_MEMORY_REDIS_URL`
    (the store's database, for the optional concept graph; enable it with
    `AGENT_MEMORY_GRAPH=on`).
 
-Every created resource ID goes into `testbed/cloud/.state.json` (gitignored, 0600)
+Every created resource ID goes into `deploy/cloud/.state.json` (gitignored, 0600)
 as soon as it exists. `up.sh` is safe to re-run: it reuses what the state file lists.
 
 ## What down.sh does
@@ -79,8 +80,8 @@ holds memories), the store with all its data (`iris agent-memory service delete`
 the agent keys (`iris identity keys revoke`, since deleting a store keeps its keys),
 the database (`redisctl cloud fixed-database delete <sub>:<db> --force --wait`) and
 the subscription (`redisctl cloud fixed-subscription delete <sub> --force --wait`).
-It then removes `.env.testbed` (`--keep-env` keeps it) and the state file. It asks
-you to type the testbed name unless you pass `--yes`. If a step fails, the state
+It then removes `.env.deploy` (`--keep-env` keeps it) and the state file. It asks
+you to type the deployment name unless you pass `--yes`. If a step fails, the state
 file keeps what is left; fix the error and run it again.
 
 ## Troubleshooting

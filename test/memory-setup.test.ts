@@ -32,6 +32,7 @@ test("browser setup saves private settings without returning the API key", async
   assert.equal((await save(fields, { "X-Setup-Token": "x".repeat(64) })).status, 403);
   assert.equal((await save(fields, { "X-Setup-Token": "é".repeat(64) })).status, 403);
   assert.equal((await save({ ...fields, baseUrl: "http://memory.example.test" })).status, 400);
+  assert.equal((await save({ ...fields, baseUrl: "http://10.0.0.5:19000" })).status, 400);
   assert.equal((await save({ ...fields, apiKey: "" })).status, 400);
   const saved = await save(fields);
   assert.deepEqual(await saved.json(), { saved: true });

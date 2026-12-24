@@ -188,9 +188,9 @@ The end-to-end test checks that progress saved through the Claude package can be
 
 Validation covers packaged session delivery, checkpoint save/resume, and fresh-startup discovery. Isolated host tests verified selected Claude Code 2.1.301 events including real `/compact`, and all six Codex CLI 0.163.0 hooks including real interactive `/compact` ([PR #75](https://github.com/alberttwong/Redis-Agent-Memory-for-Claude-and-ChatGPT/pull/75)). These are tested versions, not minimum requirements. Desktop plugin activation, host acceptance of retrieved context, remaining Claude lifecycle events, and service fact extraction still need verification. See the [desktop acceptance workflow](docs/handoff-workflow.md#verify-the-installed-desktop-clients) and [verification details](docs/automatic-checkpoints.md#verification-boundaries).
 
-## Test platform
+## Deploy Redis Agent Memory
 
-Need a store for live checks or a demo? [testbed/](testbed/README.md) sets one up with one command: a local KinD cluster running the Redis Iris suite chart (needs a Redis Iris license), or a Redis Cloud database plus Agent Memory store through `redisctl` and the `iris` CLI. Both write `.env.testbed` for the bridge and the live tests.
+[deploy/](deploy/README.md) stands up a store with one command, either on-prem (the Redis Iris suite Helm chart on a local KinD cluster, which needs a Redis Iris license) or on Redis Cloud (a database through `redisctl`, then an Agent Memory store through the `iris` CLI). `npm run deploy:use` then points this project's `.env` at it for everyday use, and `deploy/with-env.sh` runs the live tests against it. A local deployment is reached over plain HTTP on 127.0.0.1, which the bridge and capture accept only on loopback; every other endpoint must use HTTPS.
 
 ## Security notes
 

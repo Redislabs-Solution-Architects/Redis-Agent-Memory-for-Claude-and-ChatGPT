@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Show the local testbed's state: cluster, release, pods, published endpoints and .env.testbed.
+# Show the KinD deployment's state: cluster, release, pods, published endpoints and .env.deploy.
 # Prints no secret values. Exit status 0 when the Data Plane reports ready, 1 otherwise.
 set -euo pipefail
 # shellcheck source=common.sh source-path=SCRIPTDIR
@@ -10,7 +10,7 @@ apply_defaults
 
 command -v kind >/dev/null 2>&1 || die "kind is not installed"
 if ! cluster_exists; then
-  log "No KinD cluster named $IRIS_KIND_CLUSTER; run testbed/local/up.sh"
+  log "No KinD cluster named $IRIS_KIND_CLUSTER; run deploy/kind/up.sh"
   exit 1
 fi
 refresh_kubeconfig
@@ -19,8 +19,8 @@ log "Release"
 helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$KUBE_CONTEXT" list -n "$IRIS_NAMESPACE" >&2 || true
 log "Pods in $IRIS_NAMESPACE"
 kn get pods -o wide >&2 || true
-log "Testbed Services"
-kn get svc -l app.kubernetes.io/managed-by=iris-testbed >&2 || true
+log "Deployment Services"
+kn get svc -l app.kubernetes.io/managed-by=iris-ram >&2 || true
 
 ready=1
 probe() { # probe <label> <url>
@@ -40,9 +40,9 @@ if command -v redis-cli >/dev/null 2>&1; then
 fi
 
 if [ -f "$ENV_OUT" ]; then
-  log ".env.testbed (values hidden)"
+  log ".env.deploy (values hidden)"
   sed -n 's/^\([A-Z_]*\)=.*/  \1 is set/p' "$ENV_OUT" >&2
 else
-  log "No .env.testbed; run testbed/local/up.sh"
+  log "No .env.deploy; run deploy/kind/up.sh"
 fi
 exit "$ready"

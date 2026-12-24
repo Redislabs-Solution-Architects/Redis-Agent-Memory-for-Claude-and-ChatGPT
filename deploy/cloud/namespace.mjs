@@ -1,7 +1,7 @@
-// Testbed helper: ensure or remove the bridge's personal namespace in a store.
+// Deployment helper: ensure or remove the bridge's personal namespace in a store.
 //
-//   node testbed/cloud/namespace.mjs ensure   prints the namespace ID on stdout
-//   node testbed/cloud/namespace.mjs remove   deletes it, or archives it when it is not empty
+//   node deploy/cloud/namespace.mjs ensure   prints the namespace ID on stdout
+//   node deploy/cloud/namespace.mjs remove   deletes it, or archives it when it is not empty
 //
 // Inputs come from the environment so the key never appears on a command line:
 // RAM_TB_URL, RAM_TB_STORE_ID, RAM_TB_API_KEY, RAM_TB_OWNER_ID, RAM_TB_NAMESPACE

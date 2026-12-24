@@ -38,6 +38,7 @@ import { SessionCaptureError } from "./session-capture.js";
 
 import { feedbackSchema } from "./feedback.js";
 import { createTelemetry, installTelemetryLifecycle, Telemetry, type Operation } from "./telemetry.js";
+import { isAllowedMemoryEndpoint } from "./endpoint.js";
 
 let telemetry = new Telemetry("capture");
 const mode = process.argv[2] ?? "hook";
@@ -479,7 +480,7 @@ async function main() {
   const store = process.env.AGENT_MEMORY_STORE_ID;
   if (!key || !base || !store) throw new Error("Capture credentials are not configured");
   const endpoint = new URL(base);
-  if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password) throw new Error("Capture requires an HTTPS memory endpoint without URL credentials");
+  if (!isAllowedMemoryEndpoint(endpoint)) throw new Error("Capture requires an HTTPS memory endpoint (or HTTP on loopback) without URL credentials");
   const deadline = AbortSignal.timeout(20000);
   try {
     // Suppress SDK debug logging even if the parent enabled verbose diagnostics:

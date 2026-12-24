@@ -81,3 +81,16 @@ test("a new Git worktree and separate checkout pass doctor using one shared sett
     assert.ok(!doctor.stdout.includes("secret-test-key"));
   }
 });
+
+test("sharing accepts a loopback HTTP deployment and still refuses remote plain HTTP", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ram-share-loopback-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const project = join(directory, "project");
+  await mkdir(project);
+  const env = { AGENT_MEMORY_SHARED_SETTINGS_FILE: join(directory, "private", "shared.json") };
+  const base = dotenv.match(/^AGENT_MEMORY_BASE_URL=.*$/m)?.[0] ?? "";
+  await writeFile(join(project, ".env"), dotenv.replace(base, "AGENT_MEMORY_BASE_URL=http://memory.example.test"));
+  await assert.rejects(shareProjectSettings(project, env), /HTTPS/);
+  await writeFile(join(project, ".env"), dotenv.replace(base, "AGENT_MEMORY_BASE_URL=http://127.0.0.1:19000"));
+  assert.equal((await shareProjectSettings(project, env)).saved, true);
+});

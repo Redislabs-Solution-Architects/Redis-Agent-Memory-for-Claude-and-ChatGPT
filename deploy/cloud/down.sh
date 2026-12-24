@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Delete what testbed/cloud/up.sh created, and nothing else.
+# Delete what deploy/cloud/up.sh created, and nothing else.
 #
-#   testbed/cloud/down.sh [--yes] [--keep-env]
+#   deploy/cloud/down.sh [--yes] [--keep-env]
 #
-# Reads testbed/cloud/.state.json. Resources up.sh only reused (an existing
+# Reads deploy/cloud/.state.json. Resources up.sh only reused (an existing
 # database, a console-made store, a namespace that was already there) are left
 # in place. Deleting the store deletes every session and memory in it.
-# --keep-env keeps .env.testbed; by default it is removed with the resources.
+# --keep-env keeps .env.deploy; by default it is removed with the resources.
 set -euo pipefail
 
 # shellcheck source-path=SCRIPTDIR source=lib.sh
@@ -51,16 +51,16 @@ for key in $KEY_IDS; do PLAN+=("agent key $key"); done
 [ "$KEEP_ENV" -eq 0 ] && [ -f "$OUTPUT_FILE" ] && PLAN+=("local file $OUTPUT_FILE")
 
 if [ "${#PLAN[@]}" -eq 0 ]; then
-  log "testbed '$NAME' recorded no resources that up.sh created"
+  log "deployment '$NAME' recorded no resources that up.sh created"
   rm -f "$STATE_FILE"
   exit 0
 fi
 
-log "testbed '$NAME' will delete:"
+log "deployment '$NAME' will delete:"
 for item in "${PLAN[@]}"; do log "  - $item"; done
 if [ "$ASSUME_YES" -ne 1 ]; then
   [ -t 0 ] || die "no terminal to confirm on; re-run with --yes"
-  printf '[testbed/cloud] This cannot be undone. Type the testbed name (%s) to confirm: ' "$NAME" >&2
+  printf '[deploy/cloud] This cannot be undone. Type the deployment name (%s) to confirm: ' "$NAME" >&2
   read -r answer
   [ "$answer" = "$NAME" ] || die "cancelled"
 fi
@@ -139,4 +139,4 @@ if [ "$KEEP_ENV" -eq 0 ] && [ -f "$OUTPUT_FILE" ]; then
   log "removed $OUTPUT_FILE"
 fi
 rm -f "$STATE_FILE"
-log "testbed '$NAME' is down"
+log "deployment '$NAME' is down"

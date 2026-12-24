@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { isAllowedMemoryEndpoint } from "./endpoint.js";
 
 export function memoryConfigPath(): string {
   return process.env.AGENT_MEMORY_CONFIG_FILE
@@ -81,8 +82,8 @@ export class MemorySetup {
         const value = (key: string) => typeof input?.[key] === "string" ? input[key].trim() : "";
         let baseUrl: URL;
         try { baseUrl = new URL(value("baseUrl")); } catch { return reply(400, { error: "Enter a valid HTTPS Redis URL." }); }
-        if (baseUrl.protocol !== "https:" || baseUrl.username || baseUrl.password || baseUrl.search || baseUrl.hash) {
-          return reply(400, { error: "Use an HTTPS Redis URL without credentials, query parameters, or fragments." });
+        if (!isAllowedMemoryEndpoint(baseUrl) || baseUrl.search || baseUrl.hash) {
+          return reply(400, { error: "Use an HTTPS Redis URL (or HTTP on loopback) without credentials, query parameters, or fragments." });
         }
         if (!value("storeId") || !value("apiKey")) return reply(400, { error: "Store ID and API key are required." });
         const settings = {

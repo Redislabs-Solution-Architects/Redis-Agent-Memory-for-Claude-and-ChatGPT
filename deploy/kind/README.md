@@ -1,9 +1,12 @@
-# Local testbed: Redis Iris on KinD
+# On-prem deployment: Redis Iris on KinD
 
-One command starts self-managed Redis Agent Memory on a local KinD cluster and writes
-`.env.testbed` at the repository root. The bridge and its live e2e tests can use that file. The
-testbed is for evaluation only. Its Redis has no persistence and no password, and its endpoints
-listen only on 127.0.0.1.
+One command starts self-managed Redis Agent Memory (the Redis Iris suite) on a local KinD
+cluster and writes `.env.deploy` at the repository root. Use it to run the bridge on your own
+machine with no cloud account (`deploy/use.sh`), or as the target of the live e2e tests
+(`deploy/with-env.sh`). It is a single-node, laptop-sized install: its Redis has no persistence
+and no password, its endpoints listen only on 127.0.0.1, and `down.sh` deletes every memory with
+the cluster. For a shared or production cluster, start from the same chart and the redis.io
+self-managed install guide instead.
 
 ## What it installs
 
@@ -29,13 +32,13 @@ listen only on 127.0.0.1.
 ## Use
 
 ```sh
-cp testbed/local/env.local.example testbed/local/.env.local
-chmod 600 testbed/local/.env.local            # then set IRIS_LICENSE_FILE (and OPENAI_API_KEY)
-testbed/local/up.sh                           # about 5-15 minutes on the first run
-set -a; . ./.env.testbed; set +a
-npm run test:e2e:lifecycle                    # or test:e2e:sessions, test:e2e:handoff
-testbed/local/status.sh                       # pods and endpoints, no secret values
-testbed/local/down.sh                         # deletes the cluster, .env.testbed and .work/
+cp deploy/kind/env.local.example deploy/kind/.env.local
+chmod 600 deploy/kind/.env.local            # then set IRIS_LICENSE_FILE (and OPENAI_API_KEY)
+deploy/kind/up.sh                           # about 5-15 minutes on the first run
+deploy/use.sh                               # everyday use: point this checkout's .env at it
+deploy/with-env.sh npm run test:e2e:lifecycle   # or run a live check against it
+deploy/kind/status.sh                       # pods and endpoints, no secret values
+deploy/kind/down.sh                         # deletes the cluster, .env.deploy and .work/
 ```
 
 | Host endpoint | Service |
@@ -49,16 +52,16 @@ testbed/local/down.sh                         # deletes the cluster, .env.testbe
 `up.sh` can be rerun safely. It reuses the cluster, the Secrets, the release, the store, and the
 agent key if that key still opens the store. The kubeconfig is kept in `.work/` and
 `~/.kube/config` is left alone. To reach the cluster with kubectl:
-`kubectl --kubeconfig testbed/local/.work/kubeconfig -n redis-ai get pods`.
+`kubectl --kubeconfig deploy/kind/.work/kubeconfig -n redis-ai get pods`.
 
 ## Limits
 
 - Without `OPENAI_API_KEY`, embeddings are noop. Session writes, direct memory writes and store
   health work, but semantic ranking is meaningless and sessions produce no long-term memories.
-  `.env.testbed` then sets `RAM_CAPTURE_SKIP_EXTRACTION=1`.
-- The store name includes the embedding mode (`bridge-testbed-noop` or `bridge-testbed-openai`),
+  `.env.deploy` then sets `RAM_CAPTURE_SKIP_EXTRACTION=1`.
+- The store name includes the embedding mode (`bridge-memory-noop` or `bridge-memory-openai`),
   because a store's vector index has a fixed dimension. Switching modes creates another store.
-- Session delivery, extraction and model use are separate claims. A passing run on this testbed
+- Session delivery, extraction and model use are separate claims. A passing run on this deployment
   shows only the layers it exercised.
 - If a host port is taken, edit `kind-config.yaml` and the `HOST_PORT_*` constants in
   `common.sh`, then recreate the cluster.

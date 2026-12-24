@@ -35,7 +35,7 @@ Counts vary as tests evolve; attach current output instead of copying an old cou
 | `npm run test:e2e:sessions` | Configured test Redis service; isolated sessions/records; extraction polling up to eight minutes | Ordered delivery, compatibility, checkpoint/resume, packaged startup, separate extraction assertion |
 | `RAM_RUN_HOST_HOOKS=1 npm run test:e2e:codex-host` | Authenticated Codex CLI, Node, Python, supported PTY; real model requests | Actual synthetic CLI dispatch and manual compaction; offline memory queue |
 
-Use test credentials supplied privately. To get a disposable store, use the [test platform](../../testbed/README.md) and run a check with `testbed/with-env.sh npm run test:e2e:sessions`. Read each harness before running it against
+Use test credentials supplied privately. To get a store of your own, use a [deployment](../../deploy/README.md) (KinD on-prem or Redis Cloud) and run a check with `deploy/with-env.sh npm run test:e2e:sessions`, or `npm run deploy:use` to make it the `.env` default. Report which target a run used. Read each harness before running it against
 a shared store. Handler invocation does not prove actual host dispatch. The Codex
 host harness does not establish desktop activation or live Redis delivery.
 `RAM_CAPTURE_SKIP_EXTRACTION=1` explicitly skips extraction and must be reported as a skip.

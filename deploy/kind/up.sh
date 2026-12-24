@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# One-command local testbed: a KinD cluster running the self-managed Redis Iris suite chart
+# One-command KinD deployment: a KinD cluster running the self-managed Redis Iris suite chart
 # (Agent Memory Data Plane, workers, Control Plane, Identity Service, console) on Redis 8, then a
-# store, an agent key and a namespace for this bridge, written to <repo>/.env.testbed (mode 600).
+# store, an agent key and a namespace for this bridge, written to <repo>/.env.deploy (mode 600).
 #
-#   cp testbed/local/env.local.example testbed/local/.env.local   # add the license path
-#   testbed/local/up.sh
-#   set -a; . ./.env.testbed; set +a; npm run test:e2e:lifecycle
+#   cp deploy/kind/env.local.example deploy/kind/.env.local   # add the license path
+#   deploy/kind/up.sh
+#   deploy/use.sh, or deploy/with-env.sh npm run test:e2e:lifecycle
 #
 # Safe to rerun: the cluster, Secrets, release, store and a still-valid agent key are reused.
 # Needs: docker (running), kind, kubectl, helm >= 3.10 (or 4.3+), curl, jq. Network: Docker Hub
-# and https://helm.redis.io/ai (or IRIS_CHART_TGZ). See testbed/local/README.md.
+# and https://helm.redis.io/ai (or IRIS_CHART_TGZ). See deploy/kind/README.md.
 set -euo pipefail
 # shellcheck source=common.sh source-path=SCRIPTDIR
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
@@ -65,7 +65,7 @@ ensure_cluster() {
     log "KinD cluster $IRIS_KIND_CLUSTER already exists; reusing it"
   else
     log "Creating KinD cluster $IRIS_KIND_CLUSTER"
-    local args=(create cluster --name "$IRIS_KIND_CLUSTER" --config "$TESTBED_DIR/kind-config.yaml"
+    local args=(create cluster --name "$IRIS_KIND_CLUSTER" --config "$DEPLOY_DIR/kind-config.yaml"
       --kubeconfig "$KUBECONFIG_FILE" --wait 5m)
     [ -z "${KIND_NODE_IMAGE:-}" ] || args+=(--image "$KIND_NODE_IMAGE")
     kind "${args[@]}" >&2
@@ -139,12 +139,12 @@ helm_install() {
   else
     EMBEDDINGS=noop
   fi
-  values+=(-f "$TESTBED_DIR/values.yaml")
-  [ "$IRIS_MEMORY_ONLY" != 1 ] || values+=(-f "$TESTBED_DIR/values-memory-only.yaml")
+  values+=(-f "$DEPLOY_DIR/values.yaml")
+  [ "$IRIS_MEMORY_ONLY" != 1 ] || values+=(-f "$DEPLOY_DIR/values-memory-only.yaml")
   log "helm upgrade --install $IRIS_RELEASE (embeddings: $EMBEDDINGS; first run pulls images, allow several minutes)"
   helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$KUBE_CONTEXT" upgrade --install "$IRIS_RELEASE" "$CHART_DIR" \
     -n "$IRIS_NAMESPACE" --wait --timeout "$IRIS_HELM_TIMEOUT" "${values[@]}" ${PULL_ARGS[@]+"${PULL_ARGS[@]}"} >&2 \
-    || die "helm install failed; inspect with: testbed/local/status.sh (or kubectl --kubeconfig $KUBECONFIG_FILE -n $IRIS_NAMESPACE get pods)"
+    || die "helm install failed; inspect with: deploy/kind/status.sh (or kubectl --kubeconfig $KUBECONFIG_FILE -n $IRIS_NAMESPACE get pods)"
   local d
   for d in redis-agent-memory redis-agent-memory-worker redis-agent-memory-controlplane iris-identity-service; do
     kn rollout status "deployment/$d" --timeout=5m >&2
@@ -152,12 +152,12 @@ helm_install() {
   if [ "$IRIS_HELM_TEST" = 1 ]; then
     log "helm test (creates, checks and removes a temporary store)"
     helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$KUBE_CONTEXT" test "$IRIS_RELEASE" -n "$IRIS_NAMESPACE" --logs >&2 \
-      || die "helm test failed; rerun with IRIS_HELM_TEST=0 to skip it, and check testbed/local/status.sh"
+      || die "helm test failed; rerun with IRIS_HELM_TEST=0 to skip it, and check deploy/kind/status.sh"
   fi
 }
 
 # ---------------------------------------------------------------------------------------------
-# expose <testbed-service> <chart-service> <service-port> <node-port>: a NodePort Service with the
+# expose <service> <chart-service> <service-port> <node-port>: a NodePort Service with the
 # chart Service's own selector and target port, published on 127.0.0.1 by kind-config.yaml.
 expose() {
   local name="$1" source="$2" port="$3" node_port="$4"
@@ -165,7 +165,7 @@ expose() {
     (.spec.ports | map(select(.port == $port)) | first) as $p
     | if $p == null then error("service has no port \($port)") else . end
     | {apiVersion: "v1", kind: "Service",
-       metadata: {name: $name, labels: {"app.kubernetes.io/managed-by": "iris-testbed"}},
+       metadata: {name: $name, labels: {"app.kubernetes.io/managed-by": "iris-ram"}},
        spec: {type: "NodePort", selector: .spec.selector,
               ports: [{name: "p", protocol: ($p.protocol // "TCP"), port: $p.port,
                        targetPort: ($p.targetPort // $p.port), nodePort: $np}]}}' \
@@ -174,12 +174,12 @@ expose() {
 
 expose_services() {
   log "Publishing Data Plane, Control Plane, Identity Service, Redis and console on 127.0.0.1"
-  expose testbed-memory-dp redis-agent-memory 9000 "$NODE_PORT_DP"
-  expose testbed-memory-cp redis-agent-memory-controlplane 9100 "$NODE_PORT_CP"
-  expose testbed-identity iris-identity-service 9200 "$NODE_PORT_IDS"
-  expose testbed-redis metadata-db 6379 "$NODE_PORT_REDIS"
+  expose ram-memory-dp redis-agent-memory 9000 "$NODE_PORT_DP"
+  expose ram-memory-cp redis-agent-memory-controlplane 9100 "$NODE_PORT_CP"
+  expose ram-identity iris-identity-service 9200 "$NODE_PORT_IDS"
+  expose ram-redis metadata-db 6379 "$NODE_PORT_REDIS"
   if kn get svc iris-ui >/dev/null 2>&1; then
-    expose testbed-console iris-ui 8080 "$NODE_PORT_UI"
+    expose ram-console iris-ui 8080 "$NODE_PORT_UI"
   fi
 }
 
@@ -200,14 +200,14 @@ bootstrap() {
   local dp="http://127.0.0.1:$HOST_PORT_DP" cp="http://127.0.0.1:$HOST_PORT_CP" ids="http://127.0.0.1:$HOST_PORT_IDS"
   local admin control store_name store_id key="" ns_id="" ns_label="" body resp
   # Store names carry the embedding mode: a store's vector index is built for one dimension.
-  store_name="$TESTBED_STORE_NAME-$EMBEDDINGS"
+  store_name="$DEPLOY_STORE_NAME-$EMBEDDINGS"
   admin="$(secret_value iris-memory-admin-token token)"
   control="$(secret_value iris-identity-service-control-token token)"
   [ -n "$admin" ] && [ -n "$control" ] || die "admin or control token Secret is empty"
 
   log "Ensuring store $store_name (Control Plane, database \"1\")"
   resp="$(api GET "$cp/iris/v1/agent-memory/stores" "$admin")" || die "cannot list stores"
-  # TODO(unverified): nextCursor paging is not followed; a fresh testbed holds a handful of stores.
+  # TODO(unverified): nextCursor paging is not followed; a fresh deployment holds a handful of stores.
   store_id="$(printf '%s' "$resp" | jq -r --arg n "$store_name" '[.items[]? | select(.name == $n) | .storeId] | first // empty')"
   if [ -z "$store_id" ]; then
     body="$(jq -nc --arg n "$store_name" '{name: $n, database: {databaseId: "1"}}')"
@@ -220,14 +220,14 @@ bootstrap() {
   if [ "$(env_get "$ENV_OUT" AGENT_MEMORY_STORE_ID)" = "$store_id" ]; then
     key="$(env_get "$ENV_OUT" AGENT_MEMORY_API_KEY)"
     if [ -n "$key" ] && api GET "$dp/iris/data/v1/agent-memory/stores/$store_id/health" "$key" >/dev/null 2>&1; then
-      log "Reusing the agent key from .env.testbed"
+      log "Reusing the agent key from .env.deploy"
     else
       key=""
     fi
   fi
   if [ -z "$key" ]; then
     log "Minting a read/write agent key for the store (Identity Service, tenant default)"
-    body="$(jq -nc --arg s "$store_id" --arg n "bridge-testbed-$(date -u +%Y%m%dT%H%M%SZ)" '{
+    body="$(jq -nc --arg s "$store_id" --arg n "bridge-memory-$(date -u +%Y%m%dT%H%M%SZ)" '{
       name: $n,
       grants: [{tenant: "default", product: "memory", resourceType: "mem-store", resourceId: $s, actions: ["read", "write"]}]}')"
     resp="$(api POST "$ids/v1/api-keys" "$control" "$body")" || die "cannot mint an agent key"
@@ -242,21 +242,21 @@ bootstrap() {
     sleep 2
   done
 
-  log "Ensuring PERSONAL namespace $TESTBED_NAMESPACE_NAME for owner $TESTBED_OWNER_ID"
-  body="$(jq -nc --arg q "$TESTBED_NAMESPACE_NAME" --arg o "$TESTBED_OWNER_ID" '{query: $q, match: "EXACT", limit: 10,
+  log "Ensuring PERSONAL namespace $DEPLOY_NAMESPACE_NAME for owner $DEPLOY_OWNER_ID"
+  body="$(jq -nc --arg q "$DEPLOY_NAMESPACE_NAME" --arg o "$DEPLOY_OWNER_ID" '{query: $q, match: "EXACT", limit: 10,
     filter: {ownerId: $o, scope: "PERSONAL", rootsOnly: true, state: "ACTIVE"}}')"
   if resp="$(api POST "$dp/iris/data/v1/agent-memory/stores/$store_id/namespaces/search" "$key" "$body")"; then
-    ns_id="$(printf '%s' "$resp" | jq -r --arg q "$TESTBED_NAMESPACE_NAME" '[.items[]? | select(.name == $q and (.parentId // "") == "") | .namespaceId] | first // empty')"
+    ns_id="$(printf '%s' "$resp" | jq -r --arg q "$DEPLOY_NAMESPACE_NAME" '[.items[]? | select(.name == $q and (.parentId // "") == "") | .namespaceId] | first // empty')"
     if [ -z "$ns_id" ]; then
-      body="$(jq -nc --arg n "$TESTBED_NAMESPACE_NAME" --arg o "$TESTBED_OWNER_ID" '{name: $n, scope: "PERSONAL", ownerId: $o}')"
+      body="$(jq -nc --arg n "$DEPLOY_NAMESPACE_NAME" --arg o "$DEPLOY_OWNER_ID" '{name: $n, scope: "PERSONAL", ownerId: $o}')"
       if resp="$(api POST "$dp/iris/data/v1/agent-memory/stores/$store_id/namespaces" "$key" "$body")"; then
         ns_id="$(printf '%s' "$resp" | jq -r '.namespace.namespaceId // empty')"
       fi
     fi
   fi
   if [ -z "$ns_id" ]; then
-    warn "namespace API unavailable; writing AGENT_MEMORY_NAMESPACE=$TESTBED_NAMESPACE_NAME instead (the bridge will try to resolve it)"
-    ns_label="$TESTBED_NAMESPACE_NAME"
+    warn "namespace API unavailable; writing AGENT_MEMORY_NAMESPACE=$DEPLOY_NAMESPACE_NAME instead (the bridge will try to resolve it)"
+    ns_label="$DEPLOY_NAMESPACE_NAME"
   fi
 
   write_env "$store_id" "$key" "$ns_id" "$ns_label"
@@ -264,22 +264,22 @@ bootstrap() {
 
 write_env() {
   local store_id="$1" key="$2" ns_id="$3" ns_label="$4" tmp
-  tmp="$(mktemp "$REPO_ROOT/.env.testbed.XXXXXX")"
+  tmp="$(mktemp "$REPO_ROOT/.env.deploy.XXXXXX")"
   chmod 600 "$tmp"
   {
-    echo "# Generated by testbed/local/up.sh on $(date -u +%Y-%m-%dT%H:%M:%SZ). Local testbed only; gitignored."
-    echo "# Load with: set -a; . ./.env.testbed; set +a"
+    echo "# Generated by deploy/kind/up.sh on $(date -u +%Y-%m-%dT%H:%M:%SZ). KinD deployment; gitignored."
+    echo "# Load with: set -a; . ./.env.deploy; set +a"
     echo "# Cluster kind-$IRIS_KIND_CLUSTER, release $IRIS_RELEASE in namespace $IRIS_NAMESPACE, embeddings $EMBEDDINGS."
     echo "AGENT_MEMORY_BASE_URL=http://127.0.0.1:$HOST_PORT_DP"
     echo "AGENT_MEMORY_STORE_ID=$store_id"
     echo "AGENT_MEMORY_API_KEY=$key"
-    echo "AGENT_MEMORY_OWNER_ID=$TESTBED_OWNER_ID"
+    echo "AGENT_MEMORY_OWNER_ID=$DEPLOY_OWNER_ID"
     if [ -n "$ns_id" ]; then
       echo "AGENT_MEMORY_NAMESPACE_ID=$ns_id"
     else
       echo "AGENT_MEMORY_NAMESPACE=$ns_label"
     fi
-    echo "AGENT_MEMORY_AGENT_ID=$TESTBED_AGENT_ID"
+    echo "AGENT_MEMORY_AGENT_ID=$DEPLOY_AGENT_ID"
     echo "# Redis 8 database behind store database \"1\" (also the suite's metadata and job Redis)."
     echo "# Used only by the optional concept graph (AGENT_MEMORY_GRAPH=on). No password locally."
     echo "AGENT_MEMORY_REDIS_URL=redis://127.0.0.1:$HOST_PORT_REDIS"
@@ -313,7 +313,7 @@ main() {
   bootstrap
   cat >&2 <<EOF
 
-Testbed ready: Redis Iris $IRIS_CHART_VERSION on KinD cluster $IRIS_KIND_CLUSTER.
+Deployment ready: Redis Iris $IRIS_CHART_VERSION on KinD cluster $IRIS_KIND_CLUSTER.
   Data Plane      http://127.0.0.1:$HOST_PORT_DP   (AGENT_MEMORY_BASE_URL)
   Control Plane   http://127.0.0.1:$HOST_PORT_CP   (admin token in Secret iris-memory-admin-token)
   Identity        http://127.0.0.1:$HOST_PORT_IDS   (control token in Secret iris-identity-service-control-token)
@@ -321,9 +321,9 @@ Testbed ready: Redis Iris $IRIS_CHART_VERSION on KinD cluster $IRIS_KIND_CLUSTER
   Console         http://127.0.0.1:$HOST_PORT_UI   (Admin Token mode)
 
 Use it from the repository root:
-  set -a; . ./.env.testbed; set +a
-  npm run test:e2e:lifecycle      # also test:e2e:sessions, test:e2e:handoff
-Status: testbed/local/status.sh    Teardown: testbed/local/down.sh
+  deploy/use.sh                                   # point this checkout's .env at it
+  deploy/with-env.sh npm run test:e2e:lifecycle   # or run a live check against it
+Status: deploy/kind/status.sh    Teardown: deploy/kind/down.sh
 EOF
 }
 

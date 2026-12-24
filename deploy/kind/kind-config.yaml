@@ -1,6 +1,6 @@
-# Single-node KinD cluster for the local Redis Iris (self-managed Agent Memory) testbed.
+# Single-node KinD cluster for the local Redis Iris (self-managed Agent Memory) deployment.
 #
-# up.sh creates NodePort Services (testbed-*) that copy the selectors of the chart's own
+# up.sh creates NodePort Services (ram-*) that copy the selectors of the chart's own
 # Services, and these mappings publish them on the host loopback interface only:
 #
 #   127.0.0.1:19000 -> Agent Memory Data Plane   (redis-agent-memory:9000)    AGENT_MEMORY_BASE_URL

@@ -5,11 +5,11 @@
 # The constants below are used by the scripts that source this file.
 # shellcheck disable=SC2034
 
-TESTBED_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$TESTBED_DIR/../.." && pwd)"
-WORK_DIR="$TESTBED_DIR/.work"
-ENV_LOCAL="$TESTBED_DIR/.env.local"
-ENV_OUT="$REPO_ROOT/.env.testbed"
+DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$DEPLOY_DIR/../.." && pwd)"
+WORK_DIR="$DEPLOY_DIR/.work"
+ENV_LOCAL="$DEPLOY_DIR/.env.local"
+ENV_OUT="$REPO_ROOT/.env.deploy"
 KUBECONFIG_FILE="$WORK_DIR/kubeconfig"
 
 # Host ports published by kind-config.yaml (127.0.0.1 only) and the NodePorts behind them.
@@ -28,7 +28,7 @@ log() { printf '==> %s\n' "$*" >&2; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-# load_env_local: read testbed/local/.env.local if present. Values already in the environment win.
+# load_env_local: read deploy/kind/.env.local if present. Values already in the environment win.
 load_env_local() {
   [ -f "$ENV_LOCAL" ] || return 0
   local line key value
@@ -50,20 +50,20 @@ load_env_local() {
 
 apply_defaults() {
   IRIS_CHART_VERSION="${IRIS_CHART_VERSION:-1.1.2}"
-  IRIS_KIND_CLUSTER="${IRIS_KIND_CLUSTER:-iris-testbed}"
+  IRIS_KIND_CLUSTER="${IRIS_KIND_CLUSTER:-iris-ram}"
   IRIS_NAMESPACE="${IRIS_NAMESPACE:-redis-ai}"
   IRIS_RELEASE="${IRIS_RELEASE:-iris}"
   IRIS_MEMORY_ONLY="${IRIS_MEMORY_ONLY:-0}"
   IRIS_HELM_TEST="${IRIS_HELM_TEST:-1}"
   IRIS_HELM_TIMEOUT="${IRIS_HELM_TIMEOUT:-20m}"
-  TESTBED_STORE_NAME="${TESTBED_STORE_NAME:-bridge-testbed}"
-  TESTBED_OWNER_ID="${TESTBED_OWNER_ID:-testbed-user}"
-  TESTBED_NAMESPACE_NAME="${TESTBED_NAMESPACE_NAME:-project-memory}"
-  TESTBED_AGENT_ID="${TESTBED_AGENT_ID:-shared-agent}"
+  DEPLOY_STORE_NAME="${DEPLOY_STORE_NAME:-bridge-memory}"
+  DEPLOY_OWNER_ID="${DEPLOY_OWNER_ID:-ram-user}"
+  DEPLOY_NAMESPACE_NAME="${DEPLOY_NAMESPACE_NAME:-project-memory}"
+  DEPLOY_AGENT_ID="${DEPLOY_AGENT_ID:-shared-agent}"
   KUBE_CONTEXT="kind-$IRIS_KIND_CLUSTER"
 }
 
-# kc: kubectl pinned to the testbed's own kubeconfig and context, whatever the user's current one is.
+# kc: kubectl pinned to the deployment's own kubeconfig and context, whatever the user's current one is.
 kc() { command kubectl --kubeconfig "$KUBECONFIG_FILE" --context "$KUBE_CONTEXT" "$@"; }
 kn() { kc -n "$IRIS_NAMESPACE" "$@"; }
 
@@ -81,7 +81,7 @@ secret_value() {
   kn get secret "$1" -o "go-template={{index .data \"$2\" | base64decode}}"
 }
 
-# env_get <file> <KEY>: value of KEY=... in a dotenv file this testbed wrote (no sourcing).
+# env_get <file> <KEY>: value of KEY=... in a dotenv file this deployment wrote (no sourcing).
 env_get() {
   [ -f "$1" ] || return 0
   sed -n "s/^$2=//p" "$1" | tail -n 1

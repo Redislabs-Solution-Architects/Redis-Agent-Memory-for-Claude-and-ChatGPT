@@ -1,0 +1,10 @@
+# KinD deployment inputs and generated state. Never commit licenses, keys or tokens.
+kind/.env.local
+kind/.work/
+*.license
+*.key
+
+# Cloud deployment: inputs and generated state (keys, resource ids).
+cloud/.env.cloud
+cloud/.state.json
+cloud/.state.json.*

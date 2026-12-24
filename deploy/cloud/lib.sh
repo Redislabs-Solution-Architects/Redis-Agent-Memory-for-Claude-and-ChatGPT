@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Shared helpers for testbed/cloud/up.sh and down.sh. Sourced, not executed.
+# Shared helpers for deploy/cloud/up.sh and down.sh. Sourced, not executed.
 #
 # Rules kept by every helper:
 # - Diagnostics go to stderr. Nothing here prints a secret.
@@ -9,8 +9,8 @@
 CLOUD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$CLOUD_DIR/../.." && pwd)"
 STATE_FILE="$CLOUD_DIR/.state.json"
-INPUT_FILE="${TESTBED_CLOUD_ENV:-$CLOUD_DIR/.env.cloud}"
-OUTPUT_FILE="${TESTBED_ENV_OUT:-$REPO_ROOT/.env.testbed}"
+INPUT_FILE="${DEPLOY_CLOUD_ENV:-$CLOUD_DIR/.env.cloud}"
+OUTPUT_FILE="${DEPLOY_ENV_OUT:-$REPO_ROOT/.env.deploy}"
 
 # Versions these scripts were checked against (see README.md in this folder).
 REDISCTL_MIN_VERSION="0.14.0"
@@ -19,8 +19,8 @@ IRIS_MIN_VERSION="1.3.0"
 REDISCTL="${REDISCTL:-redisctl}"
 IRIS="${IRIS:-iris}"
 
-log() { printf '[testbed/cloud] %s\n' "$*" >&2; }
-die() { printf '[testbed/cloud] error: %s\n' "$*" >&2; exit 1; }
+log() { printf '[deploy/cloud] %s\n' "$*" >&2; }
+die() { printf '[deploy/cloud] error: %s\n' "$*" >&2; exit 1; }
 
 # version_ge A B: true when version A >= version B.
 version_ge() {
@@ -31,7 +31,7 @@ require_cmd() {
   command -v "$1" >/dev/null 2>&1 || die "$1 is not installed. $2"
 }
 
-# load_inputs: read testbed/cloud/.env.cloud without echoing it.
+# load_inputs: read deploy/cloud/.env.cloud without echoing it.
 load_inputs() {
   if [ -f "$INPUT_FILE" ]; then
     local mode
@@ -62,8 +62,8 @@ load_inputs() {
 }
 
 require_cloud_keys() {
-  [ -n "${REDIS_CLOUD_API_KEY:-}" ] || die "REDIS_CLOUD_API_KEY is not set (see testbed/cloud/env.cloud.example)"
-  [ -n "${REDIS_CLOUD_API_SECRET:-}" ] || die "REDIS_CLOUD_API_SECRET is not set (see testbed/cloud/env.cloud.example)"
+  [ -n "${REDIS_CLOUD_API_KEY:-}" ] || die "REDIS_CLOUD_API_KEY is not set (see deploy/cloud/env.cloud.example)"
+  [ -n "${REDIS_CLOUD_API_SECRET:-}" ] || die "REDIS_CLOUD_API_SECRET is not set (see deploy/cloud/env.cloud.example)"
 }
 
 check_redisctl() {
@@ -88,7 +88,7 @@ check_iris() {
 # append credential files to the nearest .gitignore never touch this checkout.
 make_private_dir() {
   local dir
-  dir="$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/ram-testbed.XXXXXXXX")"
+  dir="$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/ram-bridge.XXXXXXXX")"
   chmod 700 "$dir"
   printf '%s' "$dir"
 }

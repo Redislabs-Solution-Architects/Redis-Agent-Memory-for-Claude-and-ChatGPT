@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tear down the local testbed: delete the KinD cluster (Redis data, Secrets and tokens go with it),
-# <repo>/.env.testbed, and testbed/local/.work. testbed/local/.env.local (your inputs) is kept.
+# Tear down the KinD deployment: delete the KinD cluster (Redis data, Secrets and tokens go with it),
+# <repo>/.env.deploy, and deploy/kind/.work. deploy/kind/.env.local (your inputs) is kept.
 set -euo pipefail
 # shellcheck source=common.sh source-path=SCRIPTDIR
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
