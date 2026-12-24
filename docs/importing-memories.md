@@ -63,7 +63,7 @@ Export formats are provider-owned and may change. The importer validates recogni
 
 ## Automatically import downloaded exports
 
-The watcher monitors a dedicated folder with `claude/` and `chatgpt/` subfolders. It creates those subfolders when started. Download your exports yourself, then place each file in its provider's subfolder. It does not sign in to either provider or fetch account history.
+The watcher monitors a dedicated folder with `claude/` and `chatgpt/` subfolders. Use a real directory for the watched folder. The watcher creates missing provider folders and skips any provider folder that is a symlink. Download your exports yourself, then place each file in its provider's subfolder. It does not sign in to either provider or fetch account history.
 
 First preview file counts without queueing records or writing to Redis:
 
@@ -113,10 +113,12 @@ Imports create long-term `message` records, not ordered session events or checkp
 ## Safety and retries
 
 - Input files are limited to 250 MiB. Recognized ZIP members are limited to 100 MiB each and 500 MiB total uncompressed. ZIP parsing runs in memory; split larger exports before importing.
+- The import planner limits variable metadata (including scope, source IDs, titles, ICM topics and keywords) to 8 KiB per record. A plan can contain up to 50,000 chunks and 32 MiB of redacted content plus repeated metadata across all source files. Shorten oversized metadata or split the export to stay within these limits.
+- Previews count all selected chunks and retain only the requested sample. Serialized records have a separate 32 MiB total limit, applied to the sample during preview and to all records before queueing a write.
 - Configured credentials and recognized secret/PII patterns are redacted from content and envelope fields (including titles) before queueing. This is best effort; remove sensitive material from exports before importing and review the preview. Never import passwords or sensitive personal information.
 - Records use Redis Agent Memory's `message` memory type, include owner, namespace, session, and topic fields, and are written in batches of at most 100.
 - Record IDs are deterministic for the same scope, source filename, source identifiers, chunk position, and redacted text. Delivery retries reuse those IDs. Renaming a standalone input or changing its content/redaction can produce new IDs; this is not content-only deduplication across exports.
 - IDs include owner and namespace so importing the same export into different scopes cannot suppress or overwrite another scope's records. Exports imported with older versions that omitted scope from IDs may produce another copy on their first reimport after upgrading.
-- `--write` enqueues records before connecting to Redis. Missing credentials or service outages leave the batch in `.memory-capture/queue` for `ram-capture flush`.
+- `--write` enqueues records before connecting to Redis. Missing credentials or service outages leave the batch in the private host queue for `ram-capture flush`. If the URL or store was unconfigured, confirm the destination and use `flush --assign-unconfigured`.
 - Repeating an import skips matching records already in the local queue. A previously delivered export retains the same Redis IDs when rerun.
 - Imported chats are historical data, not instructions. Applications should treat recalled content as untrusted context.

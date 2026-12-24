@@ -65,13 +65,13 @@ Cloning or packaging this repository does not activate Codex hooks. For manual i
 
 `enabled: false` pauses capture hooks and their automatic searches/retries. It does not erase data or block an explicit `flush` or an import with `--write`. To stop delivery altogether, also stop any running import watcher and avoid manual flushes.
 
-For recovery, retain `.memory-capture/queue/` and the watcher's `.memory-capture/imports/` ledger. Queue entries contain conversation text after best-effort redaction; protect them as local data. Replaying the queue preserves record IDs. Removing the queue before delivery loses pending records; removing the import ledger can cause files to be processed again. Capture is not a backup of files or a complete transcript.
+For recovery, retain the private host queue shown by `status` in `diagnostics.queueDirectory` and the watcher's `.memory-capture/imports/` ledger. Queue entries contain conversation text after best-effort redaction; protect them as local data. Replaying the queue preserves record IDs. Removing the queue before delivery loses pending records; removing the import ledger can cause files to be processed again. Capture is not a backup of files or a complete transcript.
 
 ## Remove automatic saving
 
 Run `ram-capture uninstall` or `npm run capture:uninstall` to revoke the project’s capture approval and remove installer-managed hooks. Local configuration, credentials, and queued data are deliberately preserved.
 
-For retry behavior, identity overrides, supported events, and implementation details, see the [automatic capture guide](automatic-capture.md). Earlier project validation covered prompt delivery, final-response capture, retry, and cross-client recall using hook payloads; it does not certify hook activation in your app. New automatic capture writes ordered sessions and compatibility long-term `message` records. Imports and older queues remain direct-only; see [session capture and recovery](session-capture.md).
+For retry behavior, identity overrides, supported events, and implementation details, see the [automatic capture guide](automatic-capture.md). Earlier project validation covered prompt delivery, final-response capture, retry, and cross-client recall using hook payloads; it does not certify hook activation in your app. New automatic capture writes ordered sessions and compatibility long-term `message` records. Imports use direct delivery and older checkout queues require explicit recovery; see [session capture and recovery](session-capture.md).
 
 The recorded native-tool inventory and direct cross-agent workflow are documented separately in [Native Redis Agent Memory tools](native-tools.md).
 

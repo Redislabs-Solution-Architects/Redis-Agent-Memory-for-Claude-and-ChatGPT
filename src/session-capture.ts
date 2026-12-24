@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { readFile, rename, unlink, writeFile } from "./spool-fs.js";
 import { join } from "node:path";
 import type { AddSessionEventRequestContent, GetSessionMemoryResponseContent, SessionEvent } from "@redis-iris/agent-memory/models";
 import { sanitizeCapturedText, sanitizeMemory, type Guardrails } from "./privacy.js";
@@ -24,8 +24,8 @@ export class SessionCaptureError extends Error {
  * namespace resource only for events it will deliver.
  */
 export function sessionRequest(memory: CapturedMemory, session: SessionCapture, sequence: number | undefined,
-  secrets: string[], guardrails: Guardrails): SessionEventRequest | null {
-  const envelope = JSON.parse(sanitizeCapturedText(memory.text, secrets, guardrails));
+  secrets: string[], guardrails: Guardrails, policyMatches = false): SessionEventRequest | null {
+  const envelope = JSON.parse(sanitizeCapturedText(memory.text, secrets, guardrails, { policyMatches, topics: memory.topics }));
   const observation = envelope.role === "OBSERVATION";
   if (observation && (!session.observations || !["PostToolUse", "PostToolUseFailure", "SubagentStop", "TaskCompleted"].includes(envelope.eventType))) return null;
   if (!["USER", "ASSISTANT", "OBSERVATION"].includes(envelope.role) || typeof envelope.content !== "string") throw new Error("Invalid queued capture role/content");

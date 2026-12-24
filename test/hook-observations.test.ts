@@ -10,7 +10,7 @@ const config = captureConfigSchema.parse({ ownerId: "owner", namespace: "project
 const input: HookInput = { hook_event_name: "PreToolUse", session_id: "conversation", turn_id: "turn",
   tool_use_id: "call-1", tool_name: "Bash", tool_input: { command: "npm test", apiKey: "configured-secret" },
   timestamp: "2026-10-16T12:00:00Z" };
-const transport = (create: CaptureTransport["create"]): CaptureTransport => ({ create, recall: async () => [] });
+const transport = (create: CaptureTransport["create"]): CaptureTransport => ({ destinationId: "test-store", create, recall: async () => [] });
 function envelope(event: HookInput, settings = config) {
   const entry = makeEntry(settings, "/project", "claude", event, ["configured-secret"])!;
   return { entry, saved: JSON.parse(entry.memories[0].text), content: JSON.parse(entry.memories.map(memory => JSON.parse(memory.text).content).join("")) };
@@ -103,13 +103,13 @@ test("acknowledged observations are not reuploaded after replay, including parti
   const first = envelope(input).entry;
   const second = envelope({ ...input, tool_use_id: "call-2" }).entry;
   try {
-    await enqueue(directory, { version: 1, memories: [...first.memories, ...second.memories] });
+    await enqueue(directory, "test-store", { version: 1, memories: [...first.memories, ...second.memories] });
     await assert.rejects(flush(directory, transport(async memories => ({ created: [memories[0].id], errors: ["second failed"] }))));
     await flush(directory, transport(async memories => {
       assert.deepEqual(memories.map(memory => memory.id), [second.memories[0].id]);
       return { created: memories.map(memory => memory.id) };
     }));
-    await enqueue(directory, first);
+    await enqueue(directory, "test-store", first);
     const replay = await flush(directory, transport(async () => { throw new Error("accepted event replayed"); }));
     assert.equal(replay.sent, 0);
     assert.equal(replay.pending, 0);
@@ -122,7 +122,7 @@ test("queued observations respect later privacy and event/tool opt-outs on deliv
     for (const settings of [captureConfigSchema.parse({ observations: { excludedTools: ["Bash"] } }),
       captureConfigSchema.parse({ observations: { excludedEvents: ["PreToolUse"] } }),
       captureConfigSchema.parse({ guardrails: { captureObservations: false } })]) {
-      const path = await enqueue(directory, envelope(input).entry);
+      const path = await enqueue(directory, "test-store", envelope(input).entry);
       assert(!(await readFile(path, "utf8")).includes("configured-secret"));
       const result = await flush(directory, transport(async () => { throw new Error("opt-out bypassed"); }), [], settings.guardrails, settings.observations);
       assert.deepEqual(result, { sent: 0, pending: 0 });

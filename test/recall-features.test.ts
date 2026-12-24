@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { dateWindow, preferDateWindow } from "../src/temporal.js";
 import { featureDefaults, resolveFeatures } from "../src/features.js";
 import { importanceOf, rankForStartup } from "../src/importance.js";
 import { parseIcmExport, planIcmImport, planIcmRecords } from "../src/icm-import.js";
-import { captureConfigSchema } from "../src/capture.js";
+import { captureConfigSchema, digest, flush } from "../src/capture.js";
 import { MemoryGateway, type MemoryClient } from "../src/memory.js";
 import type { AppConfig } from "../src/config.js";
 
@@ -113,6 +115,13 @@ test("ICM exports become deterministic, redacted records with importance topics"
   assert.equal(body.originalCreatedAt, "2026-10-01T00:00:00.000Z");
   assert.ok(!decision.text.includes("hunter2") && !decision.text.includes("0.1"));
   assert.deepEqual(planIcmRecords(parseIcmExport(jsonl), { ownerId: "owner", namespace: "project" }).records, plan.records);
+  const preview = planIcmRecords(icmExport, { ownerId: "owner", namespace: "project", previewLimit: 1 });
+  assert.equal(preview.recordCount, 3);
+  assert.deepEqual(preview.records, [decision]);
+  const metadataOptions = { ownerId: "owner", namespace: "project", previewLimit: 0 };
+  for (const field of [{ topic: "é".repeat(4097) }, { keywords: ["é".repeat(4097)] }]) {
+    assert.throws(() => planIcmRecords([{ ...icmExport[1], ...field }], metadataOptions), /metadata exceeds/);
+  }
   const filtered = planIcmRecords(parseIcmExport(jsonl), { ownerId: "owner", namespace: "project", topic: "decisions", after: new Date("2026-09-15T00:00:00Z") });
   assert.equal(filtered.records.length, 1);
 
@@ -123,6 +132,68 @@ test("ICM exports become deterministic, redacted records with importance topics"
     assert.equal((await planIcmImport(input, { ownerId: "owner", namespace: "project" })).records.length, 3);
     await writeFile(input, "{\"type\":\"memory\"\nnot json");
     await assert.rejects(planIcmImport(input, { ownerId: "owner", namespace: "project" }), /line 1/);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("ICM topic redaction applies before deriving search tags and session IDs", () => {
+  const scope = { ownerId: "owner", namespace: "project" };
+  const [preference] = planIcmRecords(icmExport, {
+    ...scope, topic: "preferences", guardrails: { sensitiveFields: ["Topic"] },
+  }).records;
+  assert.equal(JSON.parse(preference.text).topic, "[REDACTED]");
+  assert.deepEqual(preference.topics, ["icm-import", "memory", "icm-redacted", "importance-medium"]);
+  assert.equal(preference.session_id, `icm-${digest("[REDACTED]")}`);
+
+  const [fact] = planIcmRecords(icmExport, {
+    ...scope, topic: "facts-api", guardrails: { customPatterns: ["api$"] },
+  }).records;
+  assert.equal(JSON.parse(fact.text).topic, "facts-[REDACTED]");
+  assert.deepEqual(fact.topics, ["icm-import", "fact", "icm-facts-redacted", "importance-medium"]);
+  assert.equal(fact.session_id, `icm-${digest("facts-[REDACTED]")}`);
+});
+
+test("ICM delivery replaces stale metadata from older queues and respects the current policy", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "ram-icm-queue-"));
+  try {
+    const { records } = planIcmRecords(icmExport, { ownerId: "owner", namespace: "project" });
+    const [decision, preference, fact] = records;
+    // Older planners stored raw topic tags even when the envelope was already redacted.
+    const legacy = { ...preference, text: JSON.stringify({ ...JSON.parse(preference.text), topic: "[REDACTED]" }) };
+    await writeFile(join(directory, "1.json"), JSON.stringify({ version: 1, destinationId: "test-store", memories: [decision, legacy, fact] }));
+    const result = await flush(directory, {
+      destinationId: "test-store",
+      async create([current, previous, ordinary]) {
+        assert.deepEqual(current.topics, ["icm-import", "memory", "icm-redacted", "importance-high"]);
+        assert.deepEqual(previous.topics, ["icm-import", "memory", "icm-redacted", "importance-medium"]);
+        assert.equal(current.session_id, `icm-${digest("[REDACTED]")}`);
+        assert.equal(previous.session_id, current.session_id);
+        assert.deepEqual(ordinary, fact);
+        return { created: [current.id, previous.id, ordinary.id] };
+      },
+      recall: async () => [],
+    }, [], { customPatterns: ["decisions-shop"] });
+    assert.equal(result.sent, 3);
+    assert.equal(result.pending, 0);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("ICM dry runs show the redacted envelope and all planned metadata", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "ram-icm-preview-"));
+  try {
+    const input = join(directory, "icm.json");
+    const guardrails = { sensitiveFields: ["topic"] };
+    const scope = { ownerId: "owner", namespace: "project" };
+    await writeFile(input, JSON.stringify(icmExport));
+    await writeFile(join(directory, ".memory-capture.json"), JSON.stringify({ guardrails }));
+    const cli = fileURLToPath(new URL("../src/capture-cli.js", import.meta.url));
+    const output = execFileSync(process.execPath, [cli, "import-icm", "--input", input, "--project", directory,
+      "--owner", scope.ownerId, "--namespace", scope.namespace, "--preview", "1"], {
+      encoding: "utf8", env: { ...process.env, DO_NOT_TRACK: "1", AGENT_MEMORY_API_KEY: "synthetic-api-key" },
+    });
+    const { dryRun, preview } = JSON.parse(output);
+    const [{ text, ...metadata }] = planIcmRecords(icmExport, { ...scope, guardrails }).records;
+    assert.equal(dryRun, true);
+    assert.deepEqual(preview, [{ ...JSON.parse(text), ...metadata }]);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 

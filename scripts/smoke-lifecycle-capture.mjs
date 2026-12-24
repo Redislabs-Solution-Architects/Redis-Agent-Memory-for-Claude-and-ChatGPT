@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 // Executes packaged commands from both manifests. This verifies handler delivery,
@@ -44,9 +44,17 @@ try {
     assert.equal(await readFile(calls, "utf8"), "");
     await assert.rejects(readdir(join(project, ".memory-capture")), { code: "ENOENT" });
     revocations.push(approveFixture(cli, project, env));
+    const status = spawnSync(process.execPath, [cli, "status", source, "--project", project], { env, cwd: project, encoding: "utf8" });
+    assert.equal(status.status, 0, status.stderr);
+    const queue = JSON.parse(status.stdout).diagnostics.queueDirectory;
+    // Stale checkout state must never be parsed, even on a hook with nothing to enqueue.
+    const legacy = join(project, ".memory-capture", "queue");
+    await mkdir(join(legacy, ".checkpoints"), { recursive: true });
+    await writeFile(join(legacy, "v1.json"), JSON.stringify({ version: 1, memories: [] }));
+    await writeFile(join(legacy, "v2.json"), JSON.stringify({ version: 2, memories: [], compatibility: false }));
+    await writeFile(join(legacy, ".checkpoints", "job.json"), "untrusted checkout fixture");
     const tool = { tool_name: "Bash", tool_use_id: "tool-1", tool_input: { command: "npm test", apiKey: "test-key" } };
     run("PreToolUse", tool, true);
-    const queue = join(project, ".memory-capture/queue");
     const pending = (await readdir(queue)).filter(name => name.endsWith(".json"));
     assert.equal(pending.length, 1);
     assert(!(await readFile(join(queue, pending[0]), "utf8")).includes("test-key"));
@@ -90,8 +98,10 @@ try {
     run("PreToolUse", { ...tool, tool_use_id: "excluded-at-retry" });
     assert.equal((await readdir(queue)).filter(name => name.endsWith(".json")).length, 0);
     assert.equal((await reads()).length, requests.length);
-    const diagnosticFiles = await readdir(join(project, ".memory-capture/diagnostics"));
+    const diagnosticFiles = await readdir(join(dirname(queue), "diagnostics"));
     assert(diagnosticFiles.some(file => file.endsWith("-PreCompact.json")));
+    assert.deepEqual((await readdir(legacy)).sort(), [".checkpoints", "v1.json", "v2.json"]);
+    assert.equal(await readFile(join(legacy, ".checkpoints", "job.json"), "utf8"), "untrusted checkout fixture");
     console.log(`${source}: ${expected} manifest hooks, bounded observations, privacy, exclusions, outage/retry, replay receipts, and event dispatch diagnostics passed (mock transport; no host dispatch claim).`);
   }
 } finally {

@@ -10,7 +10,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { ImportWatcher } from "./import-watch.js";
-import { captureConfigSchema, checkpointPlan, redactCaptureText, enqueue, flush, makeEntry, pendingCount, projectNamespace, scope, type CaptureTransport, type HookInput, type QueueEntry } from "./capture.js";
+import { captureConfigSchema, captureDestinationId, checkpointPlan, redactCaptureText, enqueue, flush, makeEntry, pendingCount, projectNamespace, scope, type CaptureTransport, type HookInput, type QueueEntry } from "./capture.js";
 import { automaticCheckpointId, canonicalCheckpointId, pendingCheckpoints } from "./automatic-checkpoint.js";
 import { captureHooksInstalled, configureCaptureProject, installCapture, uninstallCapture } from "./capture-install.js";
 import { approveCapture, captureApproved, captureDestination, revokeCapture } from "./capture-enrollment.js";
@@ -36,8 +36,8 @@ import { codexCaptureEvents, claudeCaptureEvents } from "./hook-observations.js"
 import { AgentMemory } from "@redis-iris/agent-memory";
 import { FilterConjunction, LongTermMemorySearchSortBy, LongTermMemorySearchSortOrder,
   type LongTermMemoryFilter, type SearchLongTermMemoryRequestContent } from "@redis-iris/agent-memory/models";
-import { digest } from "./capture.js";
 import { SessionCaptureError } from "./session-capture.js";
+import { assignPendingDestination, captureSpool } from "./capture-spool.js";
 
 import { feedbackSchema } from "./feedback.js";
 import { createTelemetry, installTelemetryLifecycle, Telemetry, type Operation } from "./telemetry.js";
@@ -61,8 +61,6 @@ try {
   if (!isAbsolute(fromTop) && fromTop !== ".." && !fromTop.startsWith(`..${sep}`)) inferredRoot = top;
 } catch {}
 const projectRoot = resolve(option("--project") ?? process.env.MEMORY_CAPTURE_PROJECT_ROOT ?? inferredRoot);
-const queue = join(projectRoot, ".memory-capture", "queue");
-const diagnostics = join(projectRoot, ".memory-capture", "diagnostics");
 let environment: Awaited<ReturnType<typeof loadMemoryEnvironment>>;
 let config: ReturnType<typeof captureConfigSchema.parse>;
 let importSummary: Record<string, unknown> | undefined;
@@ -182,6 +180,7 @@ async function main() {
       "  status     Print capture identity and pending queue count",
       "  flush      Retry queued writes",
       "             --retry-uncertain permits retry after missing session readback (duplicate risk)",
+      "             --assign-unconfigured sends pending writes captured before a destination was configured",
       "  check      Save a non-sensitive marker through capture and verify scoped retrieval",
       "             --verify MARKER checks from another client without saving again",
       "             --client codex|claude selects the diagnostic source client",
@@ -227,41 +226,62 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-  async function queueDepth() {
-    try { return await pendingCount(queue); } catch { return null; }
+  const destinationId = captureDestinationId(process.env.AGENT_MEMORY_BASE_URL, process.env.AGENT_MEMORY_STORE_ID);
+  if (mode === "doctor" && claudeDesktop) {
+    const issues: string[] = [];
+    const desktop = await claudeDesktopBridgeStatus(claudeConfigPath());
+    if (!desktop.installed) issues.push("Claude Desktop bridge is not installed");
+    else if (!desktop.managed) issues.push("Claude Desktop bridge is not managed by ram-capture");
+    for (const name of ["AGENT_MEMORY_BASE_URL", "AGENT_MEMORY_STORE_ID", "AGENT_MEMORY_API_KEY"]) {
+      if (!process.env[name]?.trim()) issues.push(`Missing ${name} in the environment, project .env, or shared settings`);
+    }
+    output({
+      ok: issues.length === 0,
+      projectRoot,
+      ...desktop,
+      diagnostics: { source: "claude-desktop", state: "unavailable", pending: null, connection: "not-tested", recovery: "Ordinary Desktop Chat has no passive lifecycle hooks or local retry queue; use explicit MCP save/recall or a supported local client." },
+      issues,
+    });
+    if (issues.length) process.exitCode = 1;
+    return;
+  }
+  if (claudeDesktop && mode === "status") {
+    output({
+      ...(await claudeDesktopBridgeStatus(claudeConfigPath())),
+      credentialsConfigured: ["AGENT_MEMORY_BASE_URL", "AGENT_MEMORY_STORE_ID", "AGENT_MEMORY_API_KEY"]
+        .every((name) => Boolean(process.env[name]?.trim())),
+      diagnostics: { source: "claude-desktop", state: "unavailable", pending: null, connection: "not-tested" },
+      retry: "No local retry queue; retry failed MCP tool calls from Claude Desktop.",
+    });
+    return;
+  }
+  if (claudeDesktop && mode === "check") throw new Error("Check requires local capture hooks; ordinary Claude Desktop Chat has no configured queue path. Use a supported local Codex or Claude Code chat.");
+
+  if (claudeDesktop && mode === "flush") {
+    throw new Error("Claude Desktop best-effort capture has no local retry queue; retry the MCP tool call in Claude Desktop");
+  }
+
+  const { queue, diagnostics, unassignedQueue } = await captureSpool(projectRoot, process.env.AGENT_MEMORY_BASE_URL, process.env.AGENT_MEMORY_STORE_ID);
+  async function queueDepth(directory = queue) {
+    try { return await pendingCount(directory); } catch { return null; }
   }
   async function diagnosticStatus() {
+    const queueInfo = { queueDirectory: queue, unassignedPending: await queueDepth(unassignedQueue) };
     let parsed;
     try { parsed = captureConfigSchema.parse(JSON.parse(await readFile(join(projectRoot, ".memory-capture.json"), "utf8"))); }
-    catch { return { state: "unavailable", recovery: "Run configure and fix .memory-capture.json before checking effective scope." }; }
+    catch { return { ...queueInfo, state: "unavailable", recovery: "Run configure and fix .memory-capture.json before checking effective scope." }; }
     const resolved = scope(parsed, projectRoot, source, {hook_event_name: "SessionStart", session_id: "diagnostics"});
     const pending = await queueDepth();
     return { ...(await readDiagnostics(diagnostics, { owner: resolved.owner, namespace: resolved.namespace, source })),
       checkpointPending: (await pendingCheckpoints(join(queue, ".checkpoints"))).length,
-      pending, pendingScope: "all clients and scopes in this project queue", connection: "not-tested",
+      pending, ...queueInfo,
+      pendingScope: "all clients and scopes for this checkout and destination", connection: "not-tested",
       recovery: "Unknown timestamps mean no observation, not success. Run check for delivery/retrieval. Compare owner, namespace and store in both clients; inspect /hooks in a supported local chat. doctor --plugin cannot verify activation." };
   }
   const secrets = [process.env.AGENT_MEMORY_API_KEY ?? ""];
 
   if (mode === "doctor") {
     const issues: string[] = [];
-    if (claudeDesktop) {
-      const desktop = await claudeDesktopBridgeStatus(claudeConfigPath());
-      if (!desktop.installed) issues.push("Claude Desktop bridge is not installed");
-      else if (!desktop.managed) issues.push("Claude Desktop bridge is not managed by ram-capture");
-      for (const name of ["AGENT_MEMORY_BASE_URL", "AGENT_MEMORY_STORE_ID", "AGENT_MEMORY_API_KEY"]) {
-        if (!process.env[name]?.trim()) issues.push(`Missing ${name} in the environment, project .env, or shared settings`);
-      }
-      output({
-        ok: issues.length === 0,
-        projectRoot,
-        ...desktop,
-        diagnostics: { source: "claude-desktop", state: "unavailable", pending: null, connection: "not-tested", recovery: "Ordinary Desktop Chat has no passive lifecycle hooks or local retry queue; use explicit MCP save/recall or a supported local client." },
-        issues,
-      });
-      if (issues.length) process.exitCode = 1;
-      return;
-    }
     let enabled: boolean | undefined;
     try {
       const parsed = captureConfigSchema.parse(
@@ -295,22 +315,6 @@ async function main() {
     });
     if (issues.length) process.exitCode = 1;
     return;
-  }
-
-  if (claudeDesktop && mode === "status") {
-    output({
-      ...(await claudeDesktopBridgeStatus(claudeConfigPath())),
-      credentialsConfigured: ["AGENT_MEMORY_BASE_URL", "AGENT_MEMORY_STORE_ID", "AGENT_MEMORY_API_KEY"]
-        .every((name) => Boolean(process.env[name]?.trim())),
-      diagnostics: { source: "claude-desktop", state: "unavailable", pending: null, connection: "not-tested" },
-      retry: "No local retry queue; retry failed MCP tool calls from Claude Desktop.",
-    });
-    return;
-  }
-  if (claudeDesktop && mode === "check") throw new Error("Check requires local capture hooks; ordinary Claude Desktop Chat has no configured queue path. Use a supported local Codex or Claude Code chat.");
-
-  if (claudeDesktop && mode === "flush") {
-    throw new Error("Claude Desktop best-effort capture has no local retry queue; retry the MCP tool call in Claude Desktop");
   }
 
   if (mode === "import-claude" || mode === "import-chatgpt" || mode === "import-icm" || mode === "watch-imports") {
@@ -359,9 +363,9 @@ async function main() {
       try {
         do {
           const events = await watcher.scan({
-            directory: resolve(directory), stateDirectory: join(projectRoot, ".memory-capture", "imports"),
-            queue, ownerId, namespace, write, after, before,
-            guardrails, conversation: option("--conversation"), limit, secrets: [process.env.AGENT_MEMORY_API_KEY ?? ""],
+            directory: resolve(directory), stateDirectory: join(dirname(queue), "imports"),
+            queue, destinationId, ownerId, namespace, write, after, before,
+            guardrails, conversation: option("--conversation"), limit, secrets,
           });
           for (const event of events) output(event);
           if (write && await pendingCount(queue)) {
@@ -392,13 +396,15 @@ async function main() {
       }
       return;
     }
+    const write = process.argv.includes("--write");
     const importOptions = {
       ownerId,
       namespace,
       after: dateOption("--after"),
       before: dateOption("--before"),
       limit,
-      guardrails, secrets: [process.env.AGENT_MEMORY_API_KEY ?? ""],
+      previewLimit: write ? undefined : preview,
+      guardrails, secrets,
     };
     const plan = provider === "icm"
       ? await planIcmImport(resolve(inputPath!), { ...importOptions, topic: option("--topic") })
@@ -408,17 +414,18 @@ async function main() {
       inputPath: plan.inputPath,
       sourceFiles: plan.sourceFiles,
       conversations: plan.conversations,
-      records: plan.records.length,
+      records: plan.recordCount,
       skipped: plan.skipped,
       ownerId,
       namespace,
-      preview: plan.records.slice(0, preview).map((record) => JSON.parse(record.text)),
+      preview: plan.records.slice(0, preview).map(({ text, ...metadata }) =>
+        provider === "icm" ? { ...JSON.parse(text), ...metadata } : JSON.parse(text)),
     };
-    if (!process.argv.includes("--write")) {
+    if (!write) {
       output({ dryRun: true, ...summary });
       return;
     }
-    const queued = await enqueueImport(queue, plan.records, secrets, guardrails);
+    const queued = await enqueueImport(queue, destinationId, plan.records, secrets, guardrails);
     importSummary = { dryRun: false, ...summary, ...queued };
     if (!plan.records.length) {
       output({ ...importSummary, sent: 0, pending: await pendingCount(queue) });
@@ -457,7 +464,7 @@ async function main() {
   const verifyOnly = mode === "check" && option("--verify") !== undefined;
   if (mode === "check") {
     marker = checkMarker(option("--verify"));
-    if (!verifyOnly) await queueCheck(config, projectRoot, source, queue, marker, secrets);
+    if (!verifyOnly) await queueCheck(config, projectRoot, source, queue, destinationId, marker, secrets);
     // Print marker before network access so an outage can be retried with --verify.
     output({ marker, phase: verifyOnly ? "verification" : "queued", source,
       ...scope(config, projectRoot, source, {hook_event_name: "SessionStart", session_id: marker}) });
@@ -473,12 +480,12 @@ async function main() {
     if (!input || typeof input.session_id !== "string" || !input.session_id) throw new Error("Missing hook session identity");
     const events: readonly string[] = source === "claude" ? claudeCaptureEvents : codexCaptureEvents;
     if (!events.includes(input.hook_event_name) || config.observations.excludedEvents.includes(input.hook_event_name as "Stop")) { output({}); return; }
-    let entry: QueueEntry | null = makeEntry(config, projectRoot, source, input, [process.env.AGENT_MEMORY_API_KEY ?? ""]);
+    let entry: QueueEntry | null = makeEntry(config, projectRoot, source, input, secrets);
     if (["Stop", "PreCompact"].includes(input.hook_event_name) && config.automaticCheckpoints && config.sessionCapture) {
       const checkpoint = checkpointPlan(config, projectRoot, source, input, secrets);
       entry = entry?.version === 2 ? { ...entry, checkpoint } : { version: 2, memories: [], compatibility: false, checkpoint };
     }
-    if (entry) await enqueue(queue, entry, secrets, guardrails);
+    if (entry) await enqueue(queue, destinationId, entry, secrets, guardrails);
     const resolved = scope(config, projectRoot, source, input);
     await recordDiagnostic(diagnostics, { owner: resolved.owner, namespace: resolved.namespace, source },
       input.hook_event_name as typeof claudeCaptureEvents[number], { count: entry?.memories.length ?? 0 });
@@ -512,15 +519,18 @@ async function main() {
   const { url: base, storeId: store } = destination;
   const endpoint = new URL(base);
   if (!isAllowedMemoryEndpoint(endpoint)) throw new Error("Capture requires an HTTPS memory endpoint (or HTTP on loopback) without URL credentials");
+  if (!destinationId) throw new Error("Invalid capture destination");
+  if (mode === "flush" && process.argv.includes("--assign-unconfigured")) {
+    await assignPendingDestination(queue, unassignedQueue, destinationId);
+  }
   const deadline = AbortSignal.timeout(20000);
   try {
     // Suppress SDK debug logging even if the parent enabled verbose diagnostics:
     // its low-level request logger can include authorization headers and content.
-    const sessionClient = new AgentMemory({ serverURL: base, storeId: store, apiKey: key,
+    const sessionClient = new AgentMemory({ serverURL: new URL(base).href, storeId: store, apiKey: key,
       debugLogger: { log() {}, group() {}, groupEnd() {} } });
     const requestOptions = () => ({ retries: { strategy: "none" as const }, redirect: "error" as const,
       signal: AbortSignal.any([deadline, AbortSignal.timeout(6000)]) });
-    const destinationId = digest(JSON.stringify([endpoint.origin, store]));
     // Each hook resolves the project scope independently of checkout-local files.
     const namespaces = namespaceResolver({
       searchNamespaces: request => sessionClient.searchNamespaces(request, requestOptions()),

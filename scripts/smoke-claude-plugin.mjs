@@ -37,7 +37,6 @@ try {
   // and no source tree, node_modules, real credentials, or network requests.
   const project = join(directory, "target project");
   await mkdir(project);
-  const settings = join(directory, "private", "connection.json");
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
     CLAUDE_PLUGIN_ROOT: installed, CLAUDE_PROJECT_DIR: project,
     CLAUDE_PLUGIN_DATA: join(directory, "private"),
@@ -63,15 +62,16 @@ try {
     if (!context) assert.deepEqual(output, {});
     return output;
   };
+  const queue = cli("status").diagnostics.queueDirectory;
   const queued = async () => {
     try {
-      const queue = join(project, ".memory-capture/queue");
       const names = (await readdir(queue)).filter(name => name.endsWith(".json"));
       return Promise.all(names.map(async name => JSON.parse(await readFile(join(queue, name), "utf8"))));
     } catch (error) { if (error.code === "ENOENT") return []; throw error; }
   };
   const calls = join(directory, "calls.jsonl");
   const mock = resolve("scripts/agent-memory-mock.mjs");
+  await writeFile(calls, "");
   env.NODE_OPTIONS = '--import=' + pathToFileURL(mock).href;
   Object.assign(env, { TEST_CALLS: calls, TEST_DATABASE: join(directory, "memory-db.json"), TEST_STORE_ID: "smoke" });
   const savedSettings = JSON.parse(await readFile(settings, "utf8"));
@@ -100,9 +100,14 @@ try {
   assert.ok(messages.every(message => message.source === "claude"));
   assert.ok(messages.some(message => message.role === "ASSISTANT" && message.content === "Saved your decision"));
   assert.ok(messages.filter(message => message.role === "USER").every(message => message.content === "Remember [REDACTED]"));
-  // Exercise successful delivery and recall through the bundled handler.
-  // A preload intercepts fetch, so this test never contacts an external service.
   delete env.TEST_MODE;
+  await writeFile(settings, JSON.stringify({ ...savedSettings, AGENT_MEMORY_STORE_ID: "other" }));
+  env.TEST_STORE_ID = "other";
+  hook("SessionStart", {}, true);
+  assert.deepEqual(await queued(), entries);
+  assert.doesNotMatch(await readFile(calls, "utf8"), /create_long_term_memories/);
+  await writeFile(settings, JSON.stringify(savedSettings));
+  env.TEST_STORE_ID = "smoke";
   const started = hook("SessionStart", {}, true);
   // Startup recall returns what the outage queue just delivered, from the project's namespace.
   assert.ok(started.hookSpecificOutput.additionalContext.includes("Saved your decision"));

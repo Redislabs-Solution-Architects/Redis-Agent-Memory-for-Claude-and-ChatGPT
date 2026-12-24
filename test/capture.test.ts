@@ -1,13 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { captureConfigSchema, enqueue, flush, makeEntry, pendingCount, scope, type CapturedMemory, type CaptureTransport } from "../src/capture.js";
+import { captureConfigSchema, captureDestinationId, enqueue, flush, makeEntry, pendingCount, scope, type CapturedMemory, type CaptureTransport } from "../src/capture.js";
 
 const config = captureConfigSchema.parse({sessionCapture: false, ownerId: "test-user", namespace: "project"});
 const input = {hook_event_name: "UserPromptSubmit", session_id: "source-chat", turn_id: "turn-1", prompt: "Add backoff tests"};
-const client = (create: CaptureTransport["create"]): CaptureTransport => ({create, recall: async () => []});
+const client = (create: CaptureTransport["create"]): CaptureTransport => ({destinationId: "test-store", create, recall: async () => []});
+
+test("capture destination identifies the HTTPS service address and store", () => {
+  const id = captureDestinationId("https://service.test", "store");
+  assert.ok(id);
+  assert.equal(captureDestinationId("https://SERVICE.test:443/", "store"), id);
+  assert.equal(captureDestinationId("https://service.test/tenant/#local", "store"), captureDestinationId("https://service.test/tenant", "store"));
+  for (const [base, store] of [["https://other.test", "store"], ["https://service.test", "other"],
+    ["https://service.test:8443", "store"], ["https://service.test/tenant", "store"], ["https://service.test/?tenant=other", "store"]]) {
+    assert.notEqual(captureDestinationId(base, store), id);
+  }
+  for (const base of [undefined, "invalid", "http://service.test", "https://user:password@service.test"]) {
+    assert.equal(captureDestinationId(base, "store"), null);
+  }
+  assert.equal(captureDestinationId("https://service.test", undefined), null);
+});
 
 test("same project uses separate owners, memory IDs, and safe session IDs", () => {
   const first = makeEntry(config, "/project", "codex", input)!;
@@ -55,7 +70,7 @@ test("lost response retains queue; replay uses the same IDs and clears only afte
   const persisted = new Map<string, CapturedMemory>();
   const entry = makeEntry(config, "/project", "codex", input)!;
   try {
-    await enqueue(directory, entry);
+    await enqueue(directory, "test-store", entry);
     await assert.rejects(flush(directory, client(async memories => {
       memories.forEach(memory => persisted.set(memory.id, memory));
       throw new Error("Response lost after server accepted write");
@@ -75,10 +90,10 @@ test("partial failure preserves complete queued payload and concurrent flush doe
   const directory = await mkdtemp(join(tmpdir(), "memory-capture-test-"));
   try {
     const entry = makeEntry(config, "/project", "codex", input)!;
-    await enqueue(directory, entry);
+    await enqueue(directory, "test-store", entry);
     await assert.rejects(flush(directory, client(async () => ({created: [], errors: [{error: "failed"}]}))));
     const files = (await readdir(directory)).filter(name => name.endsWith(".json"));
-    assert.deepEqual(JSON.parse(await readFile(join(directory, files[0]), "utf8")), entry);
+    assert.deepEqual(JSON.parse(await readFile(join(directory, files[0]), "utf8")), { ...entry, destinationId: "test-store" });
     let release!: () => void;
     const waiting = new Promise<void>(resolve => {release = resolve;});
     let entered!: () => void;
@@ -100,11 +115,10 @@ test("capture and queue sanitize sensitive content before persistence and retry 
     assert(!JSON.stringify(captured).includes("hunter2"));
     assert(!JSON.stringify(captured).includes("person@example.com"));
     const legacy = { ...captured, memories: captured.memories.map(memory => ({ ...memory, text: JSON.stringify({ content: "password: hunter2", title: "person@example.com" }) })) };
-    const path = await enqueue(directory, legacy);
+    const path = await enqueue(directory, "test-store", legacy);
     assert(!(await readFile(path, "utf8")).includes("hunter2"));
-    // Simulate a file queued by a previous release, which bypassed enqueue filtering.
-    const { writeFile } = await import("node:fs/promises");
-    await writeFile(path, JSON.stringify(legacy));
+    // Reintroduce unsanitized content to exercise the independent delivery filter.
+    await writeFile(path, JSON.stringify({ ...legacy, destinationId: "test-store" }));
     await flush(directory, client(async memories => {
       assert(!JSON.stringify(memories).includes("hunter2"));
       assert(!JSON.stringify(memories).includes("person@example.com"));
@@ -119,7 +133,7 @@ test("project guardrails survive queue persistence and apply stricter rules at r
   const configured = captureConfigSchema.parse({...config, guardrails});
   try {
     const entry = makeEntry(configured, "/project", "codex", {...input, prompt: "person@example.com CLIENT-123"})!;
-    const path = await enqueue(directory, entry, [], configured.guardrails);
+    const path = await enqueue(directory, "test-store", entry, [], configured.guardrails);
     const envelope = JSON.parse(JSON.parse(await readFile(path, "utf8")).memories[0].text);
     assert.equal(envelope.content, "person@example.com CLIENT-123");
     assert.equal(envelope.sourceSessionId, undefined);
@@ -130,8 +144,51 @@ test("project guardrails survive queue persistence and apply stricter rules at r
     }), [], {customPatterns: ["CLIENT-[0-9]+"]});
     const disabled = captureConfigSchema.parse({...config, guardrails: {capturePrompts: false}});
     assert.equal(makeEntry(disabled, "/project", "codex", input), null);
-    await enqueue(directory, entry, [], configured.guardrails);
+    await enqueue(directory, "test-store", entry, [], configured.guardrails);
     const result = await flush(directory, client(async () => {throw new Error("Disabled role uploaded");}), [], disabled.guardrails);
     assert.deepEqual(result, {sent: 0, pending: 0});
   } finally { await rm(directory, {recursive: true, force: true}); }
+});
+
+test("spool operations reject redirected directories before queue access", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ram-spool-"));
+  const state = join(root, ".memory-capture");
+  const queue = join(state, "queue");
+  const other = join(root, "other", ".memory-capture");
+  const otherQueue = join(other, "queue");
+  const pending = join(otherQueue, "pending.json");
+  try {
+    await mkdir(otherQueue, { recursive: true });
+    await writeFile(pending, "keep this entry");
+    const entry = makeEntry(config, root, "codex", input)!;
+    for (const [redirected, target] of [[state, other], [queue, otherQueue]]) {
+      if (redirected === queue) await mkdir(state);
+      await symlink(target, redirected, "junction");
+      await assert.rejects(pendingCount(queue), /Unsafe capture spool path/);
+      await assert.rejects(enqueue(queue, "test-store", entry), /Unsafe capture spool path/);
+      await assert.rejects(flush(queue, client(async () => assert.fail("unexpected delivery"))), /Unsafe capture spool path/);
+      assert.deepEqual(await readdir(otherQueue), ["pending.json"]);
+      assert.equal(await readFile(pending, "utf8"), "keep this entry");
+      await rm(redirected);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("flush accepts only regular single-link queue entries", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ram-spool-entry-"));
+  const queue = join(root, ".memory-capture", "queue");
+  const original = join(root, "original");
+  const record = join(queue, "pending.json");
+  try {
+    await mkdir(queue, { recursive: true });
+    const contents = JSON.stringify(makeEntry(config, root, "codex", input));
+    await writeFile(original, contents);
+    for (const createLink of [() => symlink(original, record, "file"), () => link(original, record)]) {
+      await createLink();
+      await assert.rejects(flush(queue, client(async () => assert.fail("unexpected delivery"))), /Unsafe capture spool path/);
+      assert.equal(await readFile(original, "utf8"), contents);
+      assert.equal(await pendingCount(queue), 1);
+      await rm(record);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

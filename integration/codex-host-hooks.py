@@ -133,7 +133,10 @@ process.stdout.write(result.stdout ?? '{}');
         assert all(e.get('tool_name') == 'Bash' for e in tools), 'Unexpected tool contract'
         before = next(e for e in tools if e['hook_event_name'] == 'PreToolUse')
         assert before.get('tool_input', {}).get('command', '').strip() == 'printf RAM_HOST_COMPACT', 'Unexpected synthetic command'
-        queue = project / '.memory-capture/queue'
+        offline = {k: v for k, v in env.items() if not k.startswith(('AGENT_MEMORY_', 'REDIS_CLOUD_', 'MEMORY_CAPTURE_'))}
+        offline['AGENT_MEMORY_SHARED_SETTINGS_FILE'] = str(project / 'absent-shared.json')
+        status = subprocess.check_output([node, cli, 'status', '--project', project], env=offline, text=True)
+        queue = Path(json.loads(status)['diagnostics']['queueDirectory'])
         entries = [json.loads(path.read_text()) for path in queue.glob('*.json')]
         assert any(entry.get('checkpoint') for entry in entries), 'Packaged boundary did not durably queue a checkpoint'
         assert any(json.loads(memory['text']).get('eventType') == 'PreCompact'
