@@ -46,7 +46,7 @@ To submit through the CLI, pipe the message on stdin:
 printf '%s' 'Memory search is slow' | node dist/src/capture-cli.js feedback --category bug --rating 2
 ```
 
-Feedback is sent immediately and returns `submitted: true` only after the ingestion request succeeds. Disabled telemetry or an export failure returns an error instead. Recognized credentials, configured API keys, and common personal-data patterns are redacted from the message using the same privacy guardrails as memory capture. Redaction is best effort; omit sensitive details before submitting. Free-text feedback is never copied into usage events or exception messages.
+Feedback is sent immediately and returns `submitted: true` only after the ingestion request succeeds. Disabled telemetry or an export failure returns an error instead. Feedback redacts recognized credentials, configured API keys, common personal-data patterns, and matches for the project's `guardrails.customPatterns`. Built-in feedback redactions apply even when a category is disabled for memory capture. Redaction is best effort, so omit sensitive details before submitting. Free-text feedback is never copied into usage events or exception messages.
 
 Feedback is stored as a custom event in Product Analytics. Filter `feedback submitted` and inspect `message`, `category`, and `rating`; no PostHog Survey object is required.
 

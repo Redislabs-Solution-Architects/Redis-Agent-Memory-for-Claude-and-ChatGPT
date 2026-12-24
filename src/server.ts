@@ -340,7 +340,7 @@ export function createServer(gateway: MemoryGateway, guardrails: Guardrails = {}
       + "Omit credentials and personal information. Requires PostHog to be configured and enabled.",
     inputSchema: feedbackSchema.shape,
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-  }, async (input) => safely(telemetry, "feedback_submit", () => telemetry.submitFeedback(input)));
+  }, async (input) => safely(telemetry, "feedback_submit", () => telemetry.submitFeedback(input, guardrails)));
 
   return server;
 }

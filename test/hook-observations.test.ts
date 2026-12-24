@@ -61,6 +61,14 @@ test("redaction happens on structured values before excerpts and metadata reach 
   assert.equal(content.details.truncated, true);
 });
 
+test("a tool result address crossing the excerpt limit is redacted in full", () => {
+  const settings = captureConfigSchema.parse({ ...config, observations: { outputChars: 48 } });
+  const local = "build.team".repeat(8);
+  const { content } = envelope({ ...input, hook_event_name: "PostToolUse",
+    tool_response: `Owner ${local}@example.com confirmed` }, settings);
+  assert.deepEqual(content.outcome, { text: '{"toolOutput":"Owner [REDACTED] confirmed"}', truncated: false });
+});
+
 test("memory tools, handler commands, excluded events and tools never enter capture", () => {
   for (const tool_name of ["memory_append", "checkpoint_save", "resume_context", "mcp__redis__memory_health",
     "mcp__redis-agent-memory__checkpoint_save", "mcp__agentmemory__memory_smart_search", "create_long_term_memories"]) {

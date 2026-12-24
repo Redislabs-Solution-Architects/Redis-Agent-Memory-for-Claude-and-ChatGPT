@@ -201,3 +201,34 @@ test("a Redis user limited to the bridge prefix can run the graph and nothing el
     }
   });
 });
+
+test("graph metadata follows the calling project's guardrails on writes and reads", { skip: !available && "redis-server is not installed" }, async () => {
+  await withRedis(async (url) => {
+    const client = {} as MemoryClient;
+    const config: AppConfig = { baseUrl: "https://memory.example.test", storeId: "s", apiKey: "fixture-key", ownerId: "owner", namespaceId: "ns", agentId: "a",
+      redisUrl: url, keyPrefix: `${run}d:`, features: { ...featureDefaults, graph: true } };
+    const ordinary = new MemoryGateway(client, config);
+    const guarded = new MemoryGateway(client, { ...config, guardrails: { customPatterns: ["private-ref"] } });
+    const concept = { name: "ledger", definition: "Ledger store" };
+    const edge = { from: "billing", relation: "depends_on" as const, to: "ledger" };
+    try {
+      // Seed records that predate the project rule.
+      await ordinary.conceptUpsert({ name: "billing", definition: "Billing service" });
+      await ordinary.conceptUpsert({ ...concept, sourceMemoryIds: ["memory:one", "memory:private-ref"] });
+      await ordinary.conceptLink({ ...edge, provenance: "session:private-ref" });
+      assert.deepEqual((await guarded.conceptNeighbors({ name: "billing" })).neighbors[0].sourceMemoryIds, ["memory:one"]);
+      assert.equal((await guarded.conceptHistory({ name: "billing" })).links[0].provenance, "session:[REDACTED]");
+
+      await assert.rejects(guarded.conceptUpsert({ ...concept, sourceMemoryIds: ["memory:two", "private-ref"] }),
+        { message: "Source memory IDs must be safe to store verbatim under the project guardrails" });
+      assert.equal((await ordinary.conceptNeighbors({ name: "ledger" })).concept?.revision, 1);
+      const refined = await guarded.conceptUpsert({ ...concept, sourceMemoryIds: ["memory:one", "memory:two"] });
+      assert.deepEqual(refined.sourceMemoryIds, ["memory:one", "memory:two"]);
+      assert.deepEqual((await ordinary.conceptNeighbors({ name: "ledger" })).concept?.sourceMemoryIds, refined.sourceMemoryIds);
+
+      await guarded.conceptLink({ ...edge, invalidate: true });
+      await guarded.conceptLink({ ...edge, provenance: "session:PRIVATE-REF" });
+      assert.equal((await ordinary.conceptHistory({ name: "billing" })).links[0].provenance, "session:[REDACTED]");
+    } finally { await closeGraphs(); }
+  });
+});

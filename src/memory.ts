@@ -118,6 +118,22 @@ export class MemoryGateway {
     return [this.config.apiKey, ...(password ? [password] : [])];
   }
 
+  private graphFieldIsSensitive(field: string): boolean {
+    return this.config.guardrails?.sensitiveFields?.some(name => name.toLowerCase() === field.toLowerCase()) ?? false;
+  }
+
+  private sourceMemoryIdFilter() {
+    const secrets = this.secrets();
+    const sensitive = this.graphFieldIsSensitive("sourceMemoryIds");
+    return (id: string) => !sensitive && redactSensitiveText(id, secrets, this.config.guardrails) === id;
+  }
+
+  private provenanceRedactor() {
+    const secrets = this.secrets();
+    const sensitive = this.graphFieldIsSensitive("provenance");
+    return (text: string) => sensitive ? "[REDACTED]" : redactSensitiveText(text, secrets, this.config.guardrails);
+  }
+
   // Graph scope is the same owner and namespace resource as memory scope.
   private async graphScope(input: MemoryScope, write: boolean): Promise<{ graph: ConceptGraph; scope: string } | null> {
     if (!this.graphFactory) throw new Error("The concept graph is disabled (AGENT_MEMORY_GRAPH or features.graph)");
@@ -129,27 +145,27 @@ export class MemoryGateway {
   async conceptUpsert(input: MemoryScope & { name: string; definition: string; labels?: string[]; confidence?: number; sourceMemoryIds?: string[] }) {
     const target = (await this.graphScope(input, true))!;
     const clean = (text: string) => redactSensitiveText(text, this.secrets(), this.config.guardrails);
-    return target.graph.upsertConcept(target.scope, { ...input, name: clean(input.name), definition: clean(input.definition), labels: input.labels?.map(clean) });
+    return target.graph.upsertConcept(target.scope, { ...input, name: clean(input.name), definition: clean(input.definition), labels: input.labels?.map(clean) }, this.sourceMemoryIdFilter());
   }
 
   async conceptLink(input: MemoryScope & { from: string; relation: Relation; to: string; weight?: number; provenance?: string; invalidate?: boolean }) {
     const target = (await this.graphScope(input, true))!;
-    return target.graph.link(target.scope, input);
+    return target.graph.link(target.scope, input, this.provenanceRedactor());
   }
 
   async conceptNeighbors(input: MemoryScope & { name: string; depth?: 1 | 2; relation?: Relation }) {
     const target = await this.graphScope(input, false);
-    return (target && await target.graph.neighbors(target.scope, input.name, input.depth ?? 1, input.relation)) ?? { concept: null, neighbors: [], links: [] };
+    return (target && await target.graph.neighbors(target.scope, input.name, input.depth ?? 1, input.relation, this.sourceMemoryIdFilter())) ?? { concept: null, neighbors: [], links: [] };
   }
 
   async conceptSearch(input: MemoryScope & { query: string; limit?: number }) {
     const target = await this.graphScope(input, false);
-    return { concepts: target ? await target.graph.search(target.scope, input.query, input.limit ?? 5) : [] };
+    return { concepts: target ? await target.graph.search(target.scope, input.query, input.limit ?? 5, this.sourceMemoryIdFilter()) : [] };
   }
 
   async conceptHistory(input: MemoryScope & { name: string }) {
     const target = await this.graphScope(input, false);
-    return { links: (target && await target.graph.history(target.scope, input.name)) ?? [] };
+    return { links: (target && await target.graph.history(target.scope, input.name, this.provenanceRedactor())) ?? [] };
   }
 
   async conceptOntology(input: MemoryScope & { ontology?: Ontology | null }) {

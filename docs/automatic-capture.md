@@ -169,7 +169,9 @@ Add `guardrails` to the project's `.memory-capture.json`, preserving its existin
 
 Allowed `omitFields` values are `sourceSessionId`, `turnId`, `capturedAt`, `sourceFile`, `sourceConversationId`, `conversationTitle`, `sourceMessageId`, `repoPath`, `branch`, `commit`, `changedFiles`, `eventId`, `toolCallId`, `agentId`, and `taskId`. This removes structured fields, not mentions inside prose. Owner, namespace, derived session ID, record ID, source client, and role remain for routing and retrieval; backend timestamps are unaffected. Disable capture entirely with `enabled: false` to stop local automatic saving and recall.
 
-The configured Redis API key is always redacted, even with `redact.credentials: false`. A disabled category permits that information unless another enabled rule matches it. Default detection remains pattern-based and does not recognize every name, address, or sensitive context. Custom patterns are trusted project configuration; avoid expressions with expensive backtracking.
+The configured Redis API key is always redacted, even with `redact.credentials: false`. A disabled category permits that information unless another enabled rule matches it. Default detection remains pattern-based and does not recognize every name, address, or sensitive context.
+
+Custom patterns run in order and share a 100 ms deadline per string. If the deadline expires, redaction fails and the affected text is withheld. Plugin bundles built before the deadline was introduced still evaluate custom patterns without a time limit.
 
 Capture, import previews/writes, and queue delivery use this policy. Retries apply the latest rules and discard queued USER/ASSISTANT records whose saving has since been disabled. Previously removed text cannot be recovered by relaxing a rule. The policy does not rewrite existing Redis memories. Prompt recall uses the same text redaction rules, but disabling prompt saving does not disable sending a redacted query to Redis; set `promptRecall: false` to stop per-prompt searches.
 

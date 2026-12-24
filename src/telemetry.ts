@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { redactSensitiveText } from "./privacy.js";
+import { redactSensitiveText, type Guardrails } from "./privacy.js";
 import { feedbackSchema, type Feedback } from "./feedback.js";
 import { basename } from "node:path";
 import { PostHog } from "posthog-node";
@@ -49,11 +49,12 @@ export class Telemetry {
 
   get enabled(): boolean { return Boolean(this.sink); }
 
-  async submitFeedback(input: Feedback): Promise<{ submitted: true }> {
+  async submitFeedback(input: Feedback, guardrails: Guardrails = {}): Promise<{ submitted: true }> {
     const feedback = feedbackSchema.parse(input);
     if (!this.sink || this.closing) throw new Error("PostHog is disabled or unavailable; feedback was not submitted.");
+    // Project patterns extend the built-in protections for feedback sent outside Redis.
     const properties: Properties = { surface: this.surface, category: feedback.category,
-      message: redactSensitiveText(feedback.message, this.secrets) };
+      message: redactSensitiveText(feedback.message, this.secrets, { customPatterns: guardrails.customPatterns }) };
     if (feedback.rating !== undefined) properties.rating = feedback.rating;
     try { await this.sink.feedback(properties); }
     catch { throw new Error("PostHog could not accept feedback; please try again later."); }

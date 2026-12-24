@@ -1,10 +1,21 @@
 import * as z from "zod/v4";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { Script } from "node:vm";
 
 const pattern = z.string().min(1).max(256).refine(value => {
   try { new RegExp(value, "gi"); return true; } catch { return false; }
 }, "Invalid custom redaction pattern");
+
+// Keep project expressions and captured text as data. The VM deadline covers
+// the whole rule list, including time spent inside the native RegExp engine.
+const applyCustomPatterns = new Script(`
+  for (const pattern of patterns) {
+    text = text.replace(new RegExp(pattern, "gi"), "[REDACTED]");
+  }
+  text;
+`);
+const customRedactionTimeoutMs = 100;
 
 export const guardrailsSchema = z.object({
   redact: z.object({
@@ -77,15 +88,30 @@ export function redactSensitiveText(value: string, secrets: string[] = [], guard
     .replace(/-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z]+ )*PRIVATE KEY-----/g, "[REDACTED]")
     .replace(/ph[cpsx]_[A-Za-z0-9_=-]+|mem1_[A-Za-z0-9_=-]+|(?<![A-Za-z0-9])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{20,}/g, "[REDACTED]")
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
-    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+:[^\s/@]+@/gi, "$1[REDACTED]@");
+    // Check the scheme backwards from :// and split userinfo at its first eligible colon.
+    .replace(/(?<=\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@][^:\s/@]*:[^\s/@]+@/gi, "[REDACTED]@");
   const enabled = enabledLabels(policy);
   if (enabled) result = result.replace(new RegExp(
     "\\b(?:" + enabled + ")[\"']?\\s*(?::|=|\\bis\\b)\\s*(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|[^\\r\\n]+)", "gi"), "[REDACTED]");
-  if (policy.redact.email) result = result.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[REDACTED]");
+  if (policy.redact.email && result.includes("@")) {
+    // Consume the whole local part even if the domain fails. Every start inside
+    // that run would reach the same @ and retry the same domain.
+    result = result.replace(/\b[A-Z0-9._%+-]+(?:@[A-Z0-9.-]+\.[A-Z]{2,}\b)?/gi,
+      candidate => candidate.includes("@") ? "[REDACTED]" : candidate);
+  }
   if (policy.redact.governmentIds) result = result.replace(/\b\d{3}-\d{2}-\d{4}\b/g, "[REDACTED]");
   if (policy.redact.phone) result = result.replace(/(?<!\w)(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)|\d{3})[ .-]\d{3}[ .-]\d{4}(?!\w)/g, "[REDACTED]");
   if (policy.redact.financial) result = result.replace(/\b(?:\d[ -]?){12,18}\d\b/g, "[REDACTED]");
-  for (const custom of policy.customPatterns) result = result.replace(new RegExp(custom, "gi"), "[REDACTED]");
+  if (policy.customPatterns.length) {
+    try {
+      result = applyCustomPatterns.runInNewContext(
+        { text: result, patterns: policy.customPatterns },
+        { timeout: customRedactionTimeoutMs },
+      );
+    } catch {
+      throw new Error("Custom redaction could not complete within its budget");
+    }
+  }
   // Mandatory even when configurable rules are disabled or substitutions join text.
   for (const secret of secrets.filter(Boolean)) result = result.replaceAll(secret, "[REDACTED]");
   return result;
@@ -97,6 +123,9 @@ export function sanitizeMemory<T>(value: T, secrets: string[] = [], guardrails: 
   const enabled = enabledLabels(policy);
   const sensitiveKey = enabled ? new RegExp("^(?:" + enabled + ")$", "i") : /(?!)/;
   if (typeof value === "string") return redactSensitiveText(value, secrets, guardrails) as T;
+  if (typeof value === "number" && redactSensitiveText(String(value), secrets, guardrails) !== String(value)) {
+    return "[REDACTED]" as T;
+  }
   if (Array.isArray(value)) return value.map(item => sanitizeMemory(item, secrets, guardrails)) as T;
   if (value && typeof value === "object") {
     return Object.fromEntries(Object.entries(value).filter(([key]) => !policy.omitFields.includes(key as typeof policy.omitFields[number])).map(([key, item]) => [
