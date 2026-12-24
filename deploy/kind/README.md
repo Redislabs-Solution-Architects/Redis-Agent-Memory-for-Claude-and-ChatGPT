@@ -1,12 +1,12 @@
-# On-prem deployment: Redis Iris on KinD
+# Run Redis Iris locally with Kind
 
-One command starts self-managed Redis Agent Memory (the Redis Iris suite) on a local KinD
-cluster and writes `.env.deploy` at the repository root. Use it to run the bridge on your own
-machine with no cloud account (`deploy/use.sh`), or as the target of the live e2e tests
-(`deploy/with-env.sh`). It is a single-node, laptop-sized install: its Redis has no persistence
-and no password, its endpoints listen only on 127.0.0.1, and `down.sh` deletes every memory with
-the cluster. For a shared or production cluster, start from the same chart and the redis.io
-self-managed install guide instead.
+[Choose a backend](../README.md) · [Connect the plugins](../README.md#connect-the-plugins)
+
+Use this setup for development, demos and integration tests on one computer.
+Kind runs Kubernetes inside Docker. The install uses one node, ephemeral storage
+and a passwordless Redis database. Host ports bind to loopback. Keep them private.
+**Deleting the cluster deletes all its memories.** For a shared service, follow
+the [self-managed deployment guide](https://redis.io/docs/latest/operate/iris/agent-memory/self-managed/deploy/).
 
 ## What it installs
 
@@ -23,23 +23,68 @@ self-managed install guide instead.
 
 ## Prerequisites
 
-- Docker, with about 4 CPUs and 8 GiB for Docker Desktop.
+- Git, Bash, Node.js 20.12+ and npm for the repository commands.
+- A running Docker engine, with about 4 CPUs and 8 GiB for Docker Desktop.
 - `kind`, `kubectl`, `helm` 3.10+ (or 4.3+), `curl` and `jq`.
 - A Redis Iris suite license file, from your Redis account team.
 - Optional: an OpenAI API key, for real embeddings and session extraction.
 - Optional: a Docker Hub read token, if anonymous pulls hit rate limits.
 
-## Use
+## 1. Choose a model mode
+
+| Mode | Private input | What works |
+| --- | --- | --- |
+| Local storage | Iris license only | Sessions, checkpoints, direct writes and filtered queries. The session test skips extraction. Search ordering does not demonstrate semantic relevance. |
+| OpenAI | Iris license and `OPENAI_API_KEY` | Adds semantic retrieval and asynchronous fact extraction. Iris sends content to OpenAI for processing and calls may be billed. Use synthetic data for verification. |
+
+The full Iris 1.1.2 preset uses `text-embedding-3-large` (3,072 dimensions)
+and GPT-4o for extraction in OpenAI mode. The default store names are
+`bridge-memory-noop` and `bridge-memory-openai`. Each store has a fixed vector
+dimension. Changing mode selects a different store and does not migrate memories.
+
+## 2. Configure private inputs
+
+From the repository root, prepare the dependencies and create the input file
+only if it does not exist.
 
 ```sh
-cp deploy/kind/env.local.example deploy/kind/.env.local
-chmod 600 deploy/kind/.env.local            # then set IRIS_LICENSE_FILE (and OPENAI_API_KEY)
-deploy/kind/up.sh                           # about 5-15 minutes on the first run
-deploy/use.sh                               # everyday use: point this checkout's .env at it
-deploy/with-env.sh npm run test:e2e:lifecycle   # or run a live check against it
-deploy/kind/status.sh                       # pods and endpoints, no secret values
-deploy/kind/down.sh                         # deletes the cluster, .env.deploy and .work/
+npm ci
+test -f deploy/kind/.env.local || cp deploy/kind/env.local.example deploy/kind/.env.local
+chmod 600 deploy/kind/.env.local
 ```
+
+Open `deploy/kind/.env.local` in a private editor. Set `IRIS_LICENSE_FILE` to
+the absolute path of your license outside the repository. Set `OPENAI_API_KEY`
+only for OpenAI mode. You can also inject either setting through your shell's
+environment. Exported values take precedence, even when empty. For a local-only
+run, leave the file's key blank and run `unset OPENAI_API_KEY` in that shell.
+
+The chart setup puts the provider credential in the Kubernetes Secret
+`mem-secrets`. Keep the local input file private. The desktop plugins need
+only the generated Agent Memory connection details.
+
+## 3. Deploy and check readiness
+
+```sh
+docker info >/dev/null
+kind get clusters
+```
+
+The default cluster is `iris-ram`. If that name already belongs to another
+project, set `IRIS_KIND_CLUSTER` in the input file before running `up`. Check
+the ports below too. A new cluster name does not change host ports.
+
+```sh
+npm run deploy:kind:up
+npm run deploy:kind:status
+```
+
+Allow several minutes for image pulls. The script installs the chart, runs
+Helm tests, exposes the services and creates the store, key and namespace.
+Look for `Deployment ready`, then check **all** status lines. The data plane,
+control plane and console should each return HTTP 200, Redis should return
+`PONG`, and the generated settings should include a namespace ID. The status
+command's exit code checks only the data plane.
 
 | Host endpoint | Service |
 | --- | --- |
@@ -49,19 +94,68 @@ deploy/kind/down.sh                         # deletes the cluster, .env.deploy a
 | `redis://127.0.0.1:16379` | Redis behind the store (`AGENT_MEMORY_REDIS_URL`, concept graph) |
 | `http://127.0.0.1:18080` | Iris console, Admin Token mode |
 
-`up.sh` can be rerun safely. It reuses the cluster, the Secrets, the release, the store, and the
-agent key if that key still opens the store. The kubeconfig is kept in `.work/` and
-`~/.kube/config` is left alone. To reach the cluster with kubectl:
-`kubectl --kubeconfig deploy/kind/.work/kubeconfig -n redis-ai get pods`.
+## 4. Verify capture, extraction and recall
 
-## Limits
+```sh
+deploy/with-env.sh npm run test:e2e:sessions
+deploy/with-env.sh npm run test:e2e:recall
+deploy/with-env.sh npm run test:e2e:handoff
+```
 
-- Without `OPENAI_API_KEY`, embeddings are noop. Session writes, direct memory writes and store
-  health work, but semantic ranking is meaningless and sessions produce no long-term memories.
-  `.env.deploy` then sets `RAM_CAPTURE_SKIP_EXTRACTION=1`.
-- The store name includes the embedding mode (`bridge-memory-noop` or `bridge-memory-openai`),
-  because a store's vector index has a fixed dimension. Switching modes creates another store.
-- Session delivery, extraction and model use are separate claims. A passing run on this deployment
-  shows only the layers it exercised.
-- If a host port is taken, edit `kind-config.yaml` and the `HOST_PORT_*` constants in
-  `common.sh`, then recreate the cluster.
+The session test writes four synthetic turns. In OpenAI mode, wait for
+`Live extracted fact verified` and zero skipped tests. The test polls for up
+to eight minutes and excludes plugin-written messages and automatic checkpoints.
+In local storage mode, `.env.deploy` sets `RAM_CAPTURE_SKIP_EXTRACTION=1`.
+
+Now [connect the plugins](../README.md#connect-the-plugins). For a semantic
+spot check in OpenAI mode, use a throwaway project with matching scopes.
+
+1. Ask Claude to save a checkpoint with the decision “Checkout calls retry three
+   times with exponential backoff.” Save a separate checkpoint under another
+   session ID about an unrelated topic, such as shipping.
+2. In a fresh local ChatGPT chat, ask it to call Redis `memory_search` with
+   “What is the maximum number of attempts allowed when a purchase fails?”
+   Ask for the first result and its source without reading project files.
+3. Check that the retry decision ranks first. This checks retrieval of a direct
+   write. The session test above independently checks extraction.
+
+**Verified on this repository at `0a2fd01`** with the full Iris 1.1.2 chart.
+Both model modes passed deployment and packaged handoff checks. In OpenAI mode,
+the extraction test passed and a separate paraphrased query retrieved the
+extracted retry fact first. The check used packaged clients and the bridge,
+without verifying desktop UI hook dispatch.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Installation stalls or Helm times out | Inspect pod readiness and events with the commands below. For image pull limits, see the optional Docker Hub settings in [the input template](env.local.example). |
+| A port is busy | Free the port or change both the host mapping in [kind-config.yaml](kind-config.yaml) and its matching `HOST_PORT_*` value in [common.sh](common.sh) before cluster creation. Recreating an existing cluster erases its data. |
+| Local API works but the plugin cannot connect | Run the plugin on the same host as Kind. A remote executor's loopback points to itself. Use a plugin build that accepts loopback HTTP. Check for an older project or process setting. |
+| Extraction is skipped | Check the selected mode and clear any inherited `RAM_CAPTURE_SKIP_EXTRACTION=1`. Re-run `up` with the provider configured and refresh the client settings. |
+| Extraction times out | Check worker readiness, provider access and quota. A healthy API and searchable direct writes alone do not prove worker success. |
+| The new store looks empty | Check the store selected by the model mode, then compare both clients' [owner and namespace](../../docs/handoff-workflow.md#scope-compatibility). |
+
+```sh
+kubectl --kubeconfig deploy/kind/.work/kubeconfig -n redis-ai get pods
+kubectl --kubeconfig deploy/kind/.work/kubeconfig -n redis-ai get events --sort-by=.metadata.creationTimestamp
+```
+
+The commands use the default Kubernetes namespace. Replace `redis-ai` if you
+changed `IRIS_NAMESPACE`. Re-running `up` reuses the named cluster, release,
+matching store and a still-valid agent key. It uses a dedicated kubeconfig.
+
+## Remove the cluster
+
+Confirm the cluster name in your input file and check `kind get clusters` first.
+The following command deletes the named cluster without prompting, including
+its memories and Kubernetes Secrets. It also removes `.env.deploy` and
+`deploy/kind/.work/`.
+
+```sh
+npm run deploy:kind:down
+```
+
+The private input file, project `.env`, backups and shared settings remain.
+[Refresh or restore client settings](../README.md#stop-or-switch-deployments)
+before using another store.

@@ -50,7 +50,9 @@ host harness does not establish desktop activation or live Redis delivery.
 
 The existing [session guide](../session-capture.md) records a 2026-10-17 live run with
 successful delivery/checkpoints but no scoped extracted fact within the polling window.
-That report is historical; it neither diagnoses the service nor proves current failure.
+A later [Kind run with OpenAI](../../deploy/kind/README.md#4-verify-capture-extraction-and-recall)
+at `0a2fd01` verified extraction and semantic recall on Iris 1.1.2. The earlier
+store's timeout remains unexplained. Redis Cloud provisioning still needs a live run.
 The [checkpoint guide](../automatic-checkpoints.md) records tested CLI dispatch and
 manual compaction versions, while desktop activation and other paths remain separate.
 Neither historical result was rerun to create this documentation.

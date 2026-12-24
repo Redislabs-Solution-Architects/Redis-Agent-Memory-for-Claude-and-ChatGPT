@@ -2,6 +2,10 @@
 
 [Back to README](../README.md)
 
+**Need a memory store?** [Set up Redis Agent Memory](../deploy/README.md) first.
+Use the Agent Memory service URL, store ID and agent key. A Redis database URL alone
+cannot connect the plugin. If you already have those three values, continue below.
+
 Use **Add marketplace** as the default installation option in Claude Desktop. The Redis Agent Memory plugin helps Claude recall project context, record important progress, and save handoff checkpoints. Configured local Claude Code projects automatically save submitted prompts and available final responses. Ordinary Desktop Chat uses model-directed saving. The plugin's local memory server runs in Cowork and Claude Code; for ordinary Desktop Chat, use the [MCPB extension option](#alternative-mcpb-extension-for-desktop-chat).
 
 ## 1. Install through Add marketplace (default)
@@ -13,7 +17,7 @@ Start in Claude Desktop and add this repository as a plugin marketplace:
 3. Install **Redis Agent Memory** from the marketplace.
 4. Start a new local **Claude Code → This computer** session with **Redis Agent Memory** enabled. The plugin requires Node.js 20.12 or later on that computer.
 5. Run `/redis-agent-memory:setup-redis-memory`, or ask: “Use Redis Agent Memory's setup tool.”
-6. Open the local browser link returned by `memory_setup`. Enter your Redis URL, store ID, and API key in the form, then select **Save connection**. Keep credentials out of chat.
+6. Open the local browser link returned by `memory_setup`. Enter your Agent Memory service URL, store ID, and agent key in the form, then select **Save connection**. Keep credentials out of chat.
 7. Return to Claude and ask it to call `memory_health`. A successful response confirms the live connection.
 8. Let the setup skill configure automatic saving for your current project and run its plugin-aware doctor. It creates a missing `.memory-capture.json` with capture enabled, preserves existing settings, and reuses the browser connection. No `.env` edits are required.
 9. Start a fresh local Claude Code session in that project. Check `/hooks` for the plugin's 12 [lifecycle hooks](automatic-capture.md#expanded-lifecycle-observations) and allow them as required. Send an ordinary test prompt, then ask Claude to retrieve it from Redis to confirm capture and delivery.

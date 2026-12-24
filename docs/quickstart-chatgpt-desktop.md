@@ -2,6 +2,10 @@
 
 [Back to README](../README.md)
 
+**Need a memory store?** [Set up Redis Agent Memory](../deploy/README.md) first.
+Use the Agent Memory service URL, store ID and agent key. A Redis database URL alone
+cannot connect the plugin. If you already have those three values, continue below.
+
 Use the **repository marketplace** as the default installation option. Install Redis Agent Memory to save prompts and available final responses from local Codex chats and recall project context in later chats. This setup works in **Codex → This computer** in ChatGPT Desktop. It requires Node.js 20.12 or later and a Redis Agent Memory service URL, store ID, and API key.
 
 ## 1. Install from the repository marketplace (default)

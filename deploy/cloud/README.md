@@ -1,19 +1,11 @@
 # Redis Cloud deployment
 
-One command provisions a Redis Cloud database and a Redis Agent Memory store for
-this bridge, then writes `.env.deploy` at the repository root. Use it for
-everyday memory (`deploy/use.sh`) or as the target of the live e2e tests
-(`deploy/with-env.sh`). A second command deletes what the first one created.
+[Choose a backend](../README.md) · [Connect the plugins](../README.md#connect-the-plugins)
 
-```sh
-cp deploy/cloud/env.cloud.example deploy/cloud/.env.cloud
-chmod 600 deploy/cloud/.env.cloud     # then fill in the Redis Cloud key pair
-npm ci                                  # lets up.sh create the bridge namespace
-deploy/cloud/up.sh
-deploy/use.sh                           # everyday use: point this checkout's .env at it
-deploy/with-env.sh npm run test:e2e:sessions   # or run a live check against it
-deploy/cloud/down.sh
-```
+**The Cloud scripts have only been tested with stubs.** See the
+[remaining live checks](#not-yet-verified-against-a-live-account) before provisioning.
+If you already have an Agent Memory service URL, store ID and agent key,
+[connect directly](../README.md#connect-the-plugins) and skip resource creation.
 
 ## Cost
 
@@ -42,6 +34,29 @@ Creating Redis Cloud resources can cost money. Read this before you run `up.sh`.
 - The `iris` CLI from [redis-iris](https://pypi.org/project/redis-iris/) 1.3.0 or
   later: `pip install 'redis-iris>=1.3.0'`. Not needed with `CLOUD_STORE_MODE=manual`.
 - `jq`, bash, and Node 20.12+ with `npm ci` done (for the namespace step only).
+
+## Provision and connect
+
+Run these commands from the repository root.
+
+```sh
+npm ci
+test -f deploy/cloud/.env.cloud || cp deploy/cloud/env.cloud.example deploy/cloud/.env.cloud
+chmod 600 deploy/cloud/.env.cloud
+```
+
+Edit `deploy/cloud/.env.cloud` privately. Supply `REDIS_CLOUD_API_KEY` and
+`REDIS_CLOUD_API_SECRET` and choose `CLOUD_DB_MODE` before provisioning.
+For an existing database, set `CLOUD_SUBSCRIPTION_ID` and `CLOUD_DATABASE_ID`.
+See [the input template](env.cloud.example) for paid plans and manual stores.
+
+```sh
+npm run deploy:cloud:up
+```
+
+Keep `deploy/cloud/.state.json` for retries and cleanup. Use the generated
+`.env.deploy` to [connect the plugins and run live checks](../README.md#connect-the-plugins).
+Keep the Cloud management credentials separate from the store's agent key.
 
 ## What up.sh does
 
@@ -73,6 +88,9 @@ Every created resource ID goes into `deploy/cloud/.state.json` (gitignored, 0600
 as soon as it exists. `up.sh` is safe to re-run: it reuses what the state file lists.
 
 ## What down.sh does
+
+Run `npm run deploy:cloud:down` only when you want to delete the recorded
+resources. Review the proposed deletions before confirming.
 
 It deletes, in order, only what the state file marks as created by `up.sh`: the
 namespace (only when the store was not created by `up.sh`; it is archived if it

@@ -2,6 +2,10 @@
 
 [Back to README](../README.md)
 
+**Need a memory store?** [Set up Redis Agent Memory](../deploy/README.md) first.
+Use the Agent Memory service URL, store ID and agent key. A Redis database URL alone
+cannot connect the plugin. If you already have those three values, continue below.
+
 These steps install the optional local bridge for ordered session history and structured checkpoints. They are separate from [automatic prompt capture](automatic-capture.md), which uses the native endpoint directly. Run shell commands from the repository root.
 
 ### 1. Configure Redis Agent Memory
