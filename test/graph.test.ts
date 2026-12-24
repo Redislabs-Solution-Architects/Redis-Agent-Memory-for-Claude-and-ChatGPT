@@ -37,16 +37,17 @@ async function withRedis(run: (url: string, redis: RedisCommands) => Promise<voi
   }
   const directory = await mkdtemp(join(tmpdir(), "ram-graph-"));
   const port = await freePort();
-  const server: ChildProcess = spawn("redis-server", ["--port", String(port), "--dir", directory, "--save", "", "--appendonly", "no"], { stdio: "ignore" });
+  const server: ChildProcess = spawn("redis-server", ["--bind", "127.0.0.1", "--port", String(port), "--dir", directory, "--save", "", "--appendonly", "no"], { stdio: "ignore" });
   const url = `redis://127.0.0.1:${port}`;
-  const client = createClient({ url });
+  // Redis can still be starting. Let node-redis retry the initial connection
+  // instead of calling connect() again on an already opening socket.
+  const client = createClient({ url, socket: { reconnectStrategy: retries => retries < 50 ? 100 : false } });
+  client.on("error", () => {}); // connect() rejects if the retry budget is exhausted.
   try {
-    for (let attempt = 0; ; attempt++) {
-      try { await client.connect(); break; } catch (error) { if (attempt > 50) throw error; await new Promise(resolve => setTimeout(resolve, 100)); }
-    }
+    await client.connect();
     await run(url, client as unknown as RedisCommands);
   } finally {
-    await client.quit().catch(() => {});
+    if (client.isOpen) client.destroy();
     server.kill();
     await rm(directory, { recursive: true, force: true });
   }
@@ -132,5 +133,70 @@ test("the gateway stores redacted concepts in the RAM scope and adds concept con
     await assert.rejects(new MemoryGateway(client, { ...config, features: featureDefaults }).conceptSearch({ query: "x" }), /disabled/);
     assert.equal((await new MemoryGateway(client, { ...config, features: featureDefaults }).search({ query: "billing" })).concepts, undefined);
     await closeGraphs();
+  });
+});
+
+// The Redis user documented in docs/recall-features.md, applied to a prefix.
+const bridgeAclRules = (prefix: string, withSearch: boolean) => ["on", `~${prefix}*`, "resetchannels", "-@all",
+  "+@read", "+@write", "+@scripting", ...(withSearch ? ["+@search"] : []), "-@dangerous", "-scan", "-keys", "+ping", "+hello"];
+
+// RAM_GRAPH_TEST_ACL_URL (with RAM_GRAPH_TEST_ACL_PREFIX, default ram-bridge:) runs this
+// against a user an administrator already created, such as one on Redis Cloud.
+// Otherwise the user is created only on the throwaway local redis-server.
+const aclUrl = process.env.RAM_GRAPH_TEST_ACL_URL;
+
+test("a Redis user limited to the bridge prefix can run the graph and nothing else", {
+  skip: !aclUrl && (external || !available) && "needs RAM_GRAPH_TEST_ACL_URL or a local redis-server",
+}, async t => {
+  const exercise = async (redis: RedisCommands, prefix: string, queryEngine: boolean) => {
+    const graph = new ConceptGraph(redis, prefix);
+    const scope = `acl\u0000${run}`;
+    await graph.upsertConcept(scope, { name: "orders", definition: "Order service" });
+    await graph.upsertConcept(scope, { name: "inventory", definition: "Inventory service" });
+    await graph.link(scope, { from: "orders", relation: "depends_on", to: "inventory" });
+    await graph.link(scope, { from: "orders", relation: "depends_on", to: "inventory", invalidate: true });
+    assert.ok((await graph.history(scope, "orders"))?.[0].invalidatedAt, "history works without SCAN");
+    await graph.link(scope, { from: "orders", relation: "depends_on", to: "inventory" });
+    assert.deepEqual((await graph.neighbors(scope, "orders", 2))?.links, [{ from: "orders", relation: "depends_on", to: "inventory" }]);
+    await new Promise(resolve => setTimeout(resolve, 200));
+    if (queryEngine) assert.equal(await graph.searchMode(), "index", "the documented user can create and query the concept index");
+    assert.deepEqual((await graph.search(scope, "inventory")).map(concept => concept.name), ["inventory"]);
+    // Reading a key outside the prefix is refused (the key need not exist).
+    await assert.rejects(redis.sendCommand(["GET", `ram-store-data:${run}`]), /NOPERM|permission/i);
+  };
+  if (aclUrl) {
+    const client = createClient({ url: aclUrl });
+    await client.connect();
+    t.after(() => client.quit().catch(() => {}));
+    let queryEngine = false;
+    try { await client.sendCommand(["FT._LIST"]); queryEngine = true; } catch { /* no Query Engine or no permission */ }
+    await exercise(client as unknown as RedisCommands, process.env.RAM_GRAPH_TEST_ACL_PREFIX ?? "ram-bridge:", queryEngine);
+    return;
+  }
+  await withRedis(async (url, admin) => {
+    let queryEngine = false;
+    try { await admin.sendCommand(["FT._LIST"]); queryEngine = true; } catch { /* Redis without the Query Engine */ }
+    const prefix = `${run}acl:`, user = `rambridge-${run}`, password = `p${Math.random().toString(36).slice(2)}${run}`;
+    await admin.sendCommand(["ACL", "SETUSER", user, "reset", `>${password}`, ...bridgeAclRules(prefix, queryEngine)]);
+    const parsed = new URL(url); parsed.username = user; parsed.password = password;
+    const restricted = createClient({ url: parsed.toString() });
+    await restricted.connect();
+    try {
+      await exercise(restricted as unknown as RedisCommands, prefix, queryEngine);
+      // Commands that could touch the store's own data are checked with ACL DRYRUN,
+      // which evaluates permissions without running anything.
+      const outside = `ram-store-data:${run}`;
+      for (const command of [["SET", outside, "x"], ["DEL", outside], ["FLUSHALL"], ["FLUSHDB"], ["SCAN", "0"], ["KEYS", "*"],
+        ["CONFIG", "GET", "*"], ["EVAL", "return 1", "1", outside], ["SUBSCRIBE", "x"]]) {
+        const verdict = String(await admin.sendCommand(["ACL", "DRYRUN", user, ...command]));
+        assert.notEqual(verdict, "OK", `${command[0]} must be refused for the bridge user`);
+      }
+      for (const command of [["HSET", `${prefix}x`, "a", "b"], ["EVAL", "return 1", "1", `${prefix}x`]]) {
+        assert.equal(String(await admin.sendCommand(["ACL", "DRYRUN", user, ...command])), "OK", `${command[0]} inside the prefix is allowed`);
+      }
+    } finally {
+      await restricted.quit().catch(() => {});
+      await admin.sendCommand(["ACL", "DELUSER", user]).catch(() => {});
+    }
   });
 });

@@ -48,6 +48,7 @@
     "test": "npm run test:unit && node scripts/smoke-prompt-recall.mjs && node scripts/smoke-memory-check.mjs && node scripts/smoke-lifecycle-capture.mjs && node scripts/smoke-session-capture.mjs",
     "test:e2e:handoff": "npm run mcpb:build && npm run plugin:build && node --test integration/claude-chatgpt.test.mjs",
     "test:e2e:lifecycle": "npm run build && node scripts/build-chatgpt-runtime.mjs --check && node scripts/build-claude-plugin.mjs --check && node --test integration/lifecycle-capture.test.mjs",
+    "test:e2e:recall": "npm run build && node --test integration/recall-features.test.mjs",
     "test:e2e:sessions": "npm run build && node scripts/build-chatgpt-runtime.mjs --check && node scripts/build-claude-plugin.mjs --check && node --test integration/session-capture.test.mjs",
     "claude-plugin:validate": "node scripts/validate-claude-marketplace.mjs",
     "claude-plugin:test": "npm run claude-plugin:validate && node scripts/build-claude-plugin.mjs --check && npm run build && node --test dist/test/memory-setup.test.js && node scripts/smoke-claude-plugin.mjs",
