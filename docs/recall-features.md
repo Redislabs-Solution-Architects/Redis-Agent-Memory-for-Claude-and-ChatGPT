@@ -48,7 +48,7 @@ Importance is a topic rather than an attribute because Redis Agent Memory attrib
 
 The graph keeps concepts (a service, module, decision, incident) and typed relations between them: `part_of`, `depends_on`, `related_to`, `contradicts`, `refines`, `alternative_to`, `caused_by`, `instance_of`, `superseded_by`. It is a prototype and is off by default.
 
-It lives in the same Redis database as the Agent Memory store, in plain hashes and sets, with no Redis module. The Agent Memory API exposes only that database's id, so the bridge needs its Redis URL as one more setting:
+The graph uses plain Redis data structures and can share the Agent Memory database. The Agent Memory API exposes only the database ID, so configure the graph connection separately.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="diagrams/graph-data-layout-dark.png">
@@ -58,16 +58,29 @@ It lives in the same Redis database as the Agent Memory store, in plain hashes a
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `AGENT_MEMORY_GRAPH` or `features.graph` | off | Turns the graph on |
-| `AGENT_MEMORY_REDIS_URL` | unset | `redis://` or `rediss://` URL of the store's database; required when the graph is on |
+| `AGENT_MEMORY_REDIS_URL` | unset | `redis://` or `rediss://` URL with the graph user's credentials, required when the graph is on |
 | `AGENT_MEMORY_KEY_PREFIX` | `ram-bridge:` | Prefix of every key the bridge writes |
 
-Give the bridge its own Redis user limited to that prefix, so it cannot read or change the store's own keys:
+Reserve a key prefix exclusively for the graph. On a shared instance, use Redis 7 or later so commands inside the link script are subject to the graph user's ACL. In an administrator's interactive `redis-cli` session, replace `PASSWORD` with the graph user's password and apply this rule for the default prefix. If you set `AGENT_MEMORY_KEY_PREFIX`, substitute that literal prefix before the `*`.
 
-```
-ACL SETUSER ram-bridge reset on >PASSWORD ~ram-bridge:* resetchannels -@all +@read +@write +@scripting +@search -@dangerous -scan -keys +ping +hello +client|setinfo
+```text
+ACL SETUSER ram-bridge reset on >PASSWORD ~ram-bridge:* +get +set +del +hget +hgetall +hset +hdel +exists +sadd +srem +smembers +eval +quit +ping +hello
 ```
 
-`-@dangerous` matters: `@write` alone includes `FLUSHALL` and `FLUSHDB`, which ignore key patterns. `SCAN` and `KEYS` are not needed, because a concept's history is kept in a set. Drop `+@search` on a database without the Query Engine (concept search then uses word match), and drop `+client|setinfo` before Redis 7.2. On Redis Cloud, put the same rule in a database role. `npm test` checks this rule on a throwaway local Redis, and `RAM_GRAPH_TEST_ACL_URL` runs the check as a user you created (see [verification](ai-native-sdlc/verification.md)). Keep the URL, which carries the password, out of Git like the other settings.
+Apply the rule to existing bridge users too. The leading `reset` clears previous grants, key patterns and passwords before applying the allowlist. It leaves both `FLUSHDB` and `FLUSHALL` denied. These commands take no key, so a prefix alone cannot protect the store. Use the matching password in `AGENT_MEMORY_REDIS_URL` and keep the URL out of Git. If the URL selects a nonzero logical database, reserve the prefix across all selectable databases and add `+select`.
+
+Link history uses per-concept sets. Leave `SCAN` and `KEYS` disabled. Use a separate Redis instance for the graph if key names must stay private, scripts lack ACL enforcement, or the deployment requires broader privileges.
+
+The base rule supports word search over up to 2,000 concepts per scope. For indexed search on a shared instance, use a Query Engine deployment that enforces the user's key patterns against index prefixes. As an administrator, create the graph index if needed, substituting your configured prefix in both places, then grant the bridge the two search commands.
+
+```text
+FT.CREATE ram-bridge:graph-concepts ON HASH PREFIX 1 ram-bridge:graph: SCHEMA name TEXT WEIGHT 3 definition TEXT labels TEXT scope TAG
+ACL SETUSER ram-bridge +ft.info +ft.search
+```
+
+On a dedicated graph instance with the Query Engine, add `+ft.create` alongside those two grants to let the bridge create the index automatically.
+
+After provisioning, an administrator can check the effective permissions without changing data. With the default prefix, `ACL DRYRUN ram-bridge HSET ram-bridge:probe name example` should return `OK`. Both `ACL DRYRUN ram-bridge FLUSHDB` and `ACL DRYRUN ram-bridge FLUSHALL` should return permission errors.
 
 | Tool | Use |
 | --- | --- |
@@ -80,4 +93,4 @@ ACL SETUSER ram-bridge reset on >PASSWORD ~ram-bridge:* resetchannels -@all +@re
 
 With the graph on, `memory_search` and `resume_context` add `concepts`: up to three matching concepts, each with up to eight relations, within 2,000 characters. A graph outage leaves memory results unchanged. Per-prompt hook recall does not add concepts.
 
-Search uses the Query Engine when the database has it (an index named `<prefix>graph-concepts`), and otherwise a word match over at most 2,000 concepts per scope. Each owner and namespace has its own keys under one hash tag, so a clustered database keeps a scope on one shard. Concept names and definitions pass through the same redaction as memories. Re-asserting an ended relation reactivates it with a new date; earlier periods of the same relation are not kept separately. `concept_history` scans the scope's link keys, which is fine for a prototype but slow for very large graphs.
+Each owner and namespace has its own keys under one hash tag, so a clustered database keeps a scope on one shard. Concept names and definitions pass through the same redaction as memories. Re-asserting an ended relation reactivates it with a new date; earlier periods of the same relation are not kept separately. `concept_history` scans the scope's link keys, which is fine for a prototype but slow for very large graphs.

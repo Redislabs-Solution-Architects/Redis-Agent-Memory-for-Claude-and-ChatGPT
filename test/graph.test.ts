@@ -138,7 +138,8 @@ test("the gateway stores redacted concepts in the RAM scope and adds concept con
 
 // The Redis user documented in docs/recall-features.md, applied to a prefix.
 const bridgeAclRules = (prefix: string, withSearch: boolean) => ["on", `~${prefix}*`, "resetchannels", "-@all",
-  "+@read", "+@write", "+@scripting", ...(withSearch ? ["+@search"] : []), "-@dangerous", "-scan", "-keys", "+ping", "+hello"];
+  "+get", "+set", "+del", "+hget", "+hgetall", "+hset", "+hdel", "+exists", "+sadd", "+srem", "+smembers", "+eval", "+quit",
+  ...(withSearch ? ["+ft.info", "+ft.search", "+ft.create"] : []), "+ping", "+hello"];
 
 // RAM_GRAPH_TEST_ACL_URL (with RAM_GRAPH_TEST_ACL_PREFIX, default ram-bridge:) runs this
 // against a user an administrator already created, such as one on Redis Cloud.

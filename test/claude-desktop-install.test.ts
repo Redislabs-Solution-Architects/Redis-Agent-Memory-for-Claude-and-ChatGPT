@@ -12,6 +12,7 @@ import {
   installClaudeDesktopBridge,
   uninstallClaudeDesktopBridge,
 } from "../src/claude-desktop-install.js";
+import { loadMemoryEnvironment } from "../src/shared-settings.js";
 
 test("Claude Desktop installer preserves existing configuration and is idempotent", async () => {
   const root = await mkdtemp(join(tmpdir(), "ram-claude-desktop-"));
@@ -49,8 +50,8 @@ test("Claude Desktop installer preserves existing configuration and is idempoten
     assert.deepEqual(firstDocument.mcpServers.existing, { command: "keep-me" });
     assert.deepEqual(firstDocument.mcpServers[claudeDesktopServerName], {
       command: "/usr/bin/node",
-      args: [`--env-file=${join(project, ".env")}`, "/opt/ram bridge/index.js"],
-      env: { REDIS_AGENT_MEMORY_MCP_MANAGED: "1" },
+      args: ["/opt/ram bridge/index.js"],
+      env: { REDIS_AGENT_MEMORY_MCP_MANAGED: "1", MEMORY_CAPTURE_PROJECT_ROOT: project },
     });
     assert.match(await readFile(join(project, ".env"), "utf8"), /AGENT_MEMORY_API_KEY=/);
     assert.equal(await readFile(join(project, ".gitignore"), "utf8"), ".env\n");
@@ -63,6 +64,51 @@ test("Claude Desktop installer preserves existing configuration and is idempoten
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("reinstall replaces the legacy dotenv argument and loads only bridge settings", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "ram-claude-upgrade-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const project = join(root, "external project");
+  const configPath = join(root, "claude_desktop_config.json");
+  const envPath = join(project, ".env");
+  const serverPath = join(root, "bridge", "index.js");
+  await mkdir(project);
+  await writeFile(envPath, "AGENT_MEMORY_STORE_ID=original\n");
+  await writeFile(configPath, JSON.stringify({
+    mcpServers: { [claudeDesktopServerName]: {
+      command: process.execPath,
+      args: [`--env-file=${envPath}`, serverPath],
+      env: { REDIS_AGENT_MEMORY_MCP_MANAGED: "1" },
+    } },
+  }));
+
+  const result = await installClaudeDesktopBridge(project, configPath, process.execPath, serverPath);
+  assert.equal(result.changed, true);
+  assert.equal(result.createdEnvironment, false);
+  assert.equal(await readFile(envPath, "utf8"), "AGENT_MEMORY_STORE_ID=original\n");
+  const { mcpServers } = JSON.parse(await readFile(configPath, "utf8"));
+  const launch = mcpServers[claudeDesktopServerName];
+  assert.deepEqual(launch.args, [serverPath]);
+  assert.equal(launch.env.MEMORY_CAPTURE_PROJECT_ROOT, project);
+
+  await writeFile(envPath, [
+    'AGENT_MEMORY_STORE_ID="updated-store"',
+    "AGENT_MEMORY_BASE_URL=https://memory.example.test", "AGENT_MEMORY_API_KEY=test-key",
+    "AGENT_MEMORY_CONTEXT_CHARS=4096",
+    "DO_NOT_TRACK=1",
+    "NODE_OPTIONS=--no-warnings",
+    "Path=project-path",
+    "MEMORY_CAPTURE_PROJECT_ROOT=elsewhere",
+  ].join("\n"));
+  const env: NodeJS.ProcessEnv = { ...launch.env, AGENT_MEMORY_SHARED_SETTINGS_FILE: join(root, "shared.json") };
+  await loadMemoryEnvironment(launch.env.MEMORY_CAPTURE_PROJECT_ROOT, env);
+  assert.equal(env.AGENT_MEMORY_STORE_ID, "updated-store");
+  assert.equal(env.AGENT_MEMORY_CONTEXT_CHARS, "4096");
+  assert.equal(env.DO_NOT_TRACK, "1");
+  assert.equal(env.NODE_OPTIONS, undefined);
+  assert.equal(env.Path, undefined);
+  assert.equal(env.MEMORY_CAPTURE_PROJECT_ROOT, project);
 });
 
 test("Claude Desktop installer refuses to overwrite an unmanaged server", async () => {

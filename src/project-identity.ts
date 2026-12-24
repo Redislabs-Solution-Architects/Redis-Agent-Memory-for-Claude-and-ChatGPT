@@ -38,9 +38,17 @@ function git(root: string, ...args: string[]): string | undefined {
   try {
     return execFileSync("git", ["-C", root, ...args], {
       encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000, maxBuffer: 65536,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      env: {
+        PATH: process.env.PATH, HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
+        SystemRoot: process.env.SystemRoot, USERPROFILE: process.env.USERPROFILE,
+        GIT_TERMINAL_PROMPT: "0",
+      },
     }).trim() || undefined;
   } catch { return; }
+}
+
+export function gitProjectRoot(root: string): string {
+  return git(root, "rev-parse", "--show-toplevel") ?? root;
 }
 
 export function projectIdentity(root: string): { namespace: string; legacyNamespaces: string[] } {

@@ -4,7 +4,7 @@
 
 For capture/delivery timestamps, scoped recall evidence, troubleshooting, and a cross-client marker check, see [Memory diagnostics](memory-diagnostics.md).
 
-The capture handler runs locally with Node.js 20.12+ and is enabled by default by `ram-capture install`. It calls the Redis Agent Memory data-plane API directly through the official SDK; registering the optional stdio bridge or a native MCP connector is not required.
+The capture handler runs locally with Node.js 20.12+ and requires approval for the current checkout, HTTPS URL, and store ID. Use `ram-capture configure --project PATH` to review the destination, then repeat it with `--approve-url URL --approve-store ID`. It calls the Redis Agent Memory data-plane API directly through the official SDK; registering the optional stdio bridge or a native MCP connector is not required.
 
 The owner defaults to a hash of the OS account and hostname, the namespace defaults to a hash of the canonical Git remote identity (with local fallbacks; see [identity and migration rules](automatic-capture.md#automatic-repository-identity-and-compatibility)), sessions derive from each client conversation, and memory IDs are generated automatically. Set `AGENT_MEMORY_OWNER_ID` in the private `.env` only when the same identity must be shared across computers.
 
@@ -22,19 +22,19 @@ That command is for a source checkout. With the installed desktop plugin, ask:
 
 The command copies only Redis memory settings to `~/.config/redis-agent-memory/shared.json`. It excludes other project secrets, keeps the original `.env`, and uses private file permissions. These defaults apply to configured projects under the same OS account; each project retains its own capture configuration, namespace, and queue.
 
-The standalone capture CLI and ChatGPT/local bridge resolve values in this order:
+In a source build, capture and the bridge use non-empty launch environment values first. They take the remaining connection fields (URL, store ID and API key) from one file. A project `.env` can supply its own connection if it includes its own API key. When the launch environment supplies the key, configure the URL and store there or in private settings. To reuse a saved key at a new endpoint, update the private connection or explicitly set the new destination in the launch environment.
 
-1. Non-empty process environment values.
-2. Non-empty values in the current project's `.env`.
-3. Shared settings.
+For an existing source-installed Claude Desktop bridge, rerun `npm run capture:install:claude-desktop` for the configured project and restart Claude Desktop. This replaces older launchers that promoted the project's `.env` to process environment values.
 
-Blank installer templates do not hide shared settings. A new worktree can pass `doctor --plugin` with no `.env` when shared credentials are available. The doctor's `environment` section reports the files present and each credential's source, never its value. Project overrides stay local to that checkout.
+Blank installer templates do not hide shared settings. A new worktree can pass `doctor --plugin` with no `.env` once its shared destination is approved for that worktree. The doctor's `environment` section reports the files present and each credential's source, never its value. Project overrides stay local to that checkout.
 
 To replace existing different shared settings intentionally, run `npm run capture:share-settings -- --replace`. Advanced installations can select a different shared file with `AGENT_MEMORY_SHARED_SETTINGS_FILE`. Deleting the shared file removes the fallback; it does not delete Redis memories. Sharing settings does not enable capture in projects without an enabled `.memory-capture.json`.
 
-The Claude marketplace integration has an additional distinction: capture hooks use non-empty environment, project, and shared values first, then fill missing values from the browser form's `connection.json`. Its MCP tools load the saved browser settings over the process environment. If those sources disagree, a health check can reach a different store from capture. Use one consistent connection and run the packaged capture doctor's `--settings` option against the same file used by the hooks.
+Claude capture considers the browser form's `connection.json` after project and shared profiles. Its MCP tools prefer the saved browser connection. If those sources disagree, a health check can reach a different store from capture. Use one consistent connection and run the packaged capture doctor's `--settings` option against the same file used by the hooks.
 
 ## Check status and retry delivery
+
+For an import-only project, use `configure --project PATH --approve-url URL --approve-store ID` with the intended Redis destination. This form records approval without creating a capture policy.
 
 Check delivery or retry pending writes at any time:
 
@@ -69,7 +69,7 @@ For recovery, retain `.memory-capture/queue/` and the watcher's `.memory-capture
 
 ## Remove automatic saving
 
-Run `ram-capture uninstall` or `npm run capture:uninstall` to remove only the installer-managed hooks. Local configuration, credentials, and queued data are deliberately preserved.
+Run `ram-capture uninstall` or `npm run capture:uninstall` to revoke the project’s capture approval and remove installer-managed hooks. Local configuration, credentials, and queued data are deliberately preserved.
 
 For retry behavior, identity overrides, supported events, and implementation details, see the [automatic capture guide](automatic-capture.md). Earlier project validation covered prompt delivery, final-response capture, retry, and cross-client recall using hook payloads; it does not certify hook activation in your app. New automatic capture writes ordered sessions and compatibility long-term `message` records. Imports and older queues remain direct-only; see [session capture and recovery](session-capture.md).
 

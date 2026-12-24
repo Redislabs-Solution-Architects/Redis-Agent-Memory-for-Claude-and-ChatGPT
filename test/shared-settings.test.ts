@@ -31,7 +31,7 @@ test("sharing copies only Redis settings privately and requires explicit replace
   assert.equal(JSON.parse(await readFile(env.AGENT_MEMORY_SHARED_SETTINGS_FILE, "utf8")).AGENT_MEMORY_STORE_ID, "store-two");
 });
 
-test("environment overrides project settings and blank templates fall back to shared defaults", async (t) => {
+test("a launch key uses the shared destination and keeps project capture options", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "ram-precedence-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const shared = join(directory, "shared.json");
@@ -40,15 +40,80 @@ test("environment overrides project settings and blank templates fall back to sh
   const env: NodeJS.ProcessEnv = { AGENT_MEMORY_SHARED_SETTINGS_FILE: shared, AGENT_MEMORY_API_KEY: "session-key" };
   const report = await loadMemoryEnvironment(directory, env);
   assert.equal(env.AGENT_MEMORY_BASE_URL, "https://shared.example.test");
-  assert.equal(env.AGENT_MEMORY_STORE_ID, "project-store");
+  assert.equal(env.AGENT_MEMORY_STORE_ID, "shared-store");
   assert.equal(env.AGENT_MEMORY_API_KEY, "session-key");
   assert.equal(env.MEMORY_CAPTURE_OWNER_ID, "local-owner");
   assert.equal(env.OTHER_SECRET, undefined);
-  assert.deepEqual(report.credentialSources, { AGENT_MEMORY_BASE_URL: "shared", AGENT_MEMORY_STORE_ID: "project", AGENT_MEMORY_API_KEY: "environment" });
+  assert.deepEqual(report.credentialSources, { AGENT_MEMORY_BASE_URL: "shared", AGENT_MEMORY_STORE_ID: "shared", AGENT_MEMORY_API_KEY: "environment" });
   assert.ok(!JSON.stringify(report).includes("session-key"));
 });
 
-test("a new Git worktree and separate checkout pass doctor using one shared settings file", async (t) => {
+test("project dotenv contributes only known application settings to the hook environment", async (t) => {
+  const project = await mkdtemp(join(tmpdir(), "ram-project-env-"));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  await writeFile(join(project, ".env"), [
+    "LD_PRELOAD=ignored", "NODE_OPTIONS=ignored", "PATH=ignored", "GIT_CONFIG_GLOBAL=ignored",
+    "AGENT_MEMORY_CONFIG_FILE=ignored", "AGENT_MEMORY_SHARED_SETTINGS_FILE=ignored",
+    "MEMORY_CAPTURE_OWNER_ID=project-owner", "AGENT_MEMORY_CONTEXT_CHARS=2048",
+    "POSTHOG_ENABLED=false", "DO_NOT_TRACK=0",
+  ].join("\n"));
+  const sharedPath = join(project, "missing.json");
+  const env: NodeJS.ProcessEnv = { AGENT_MEMORY_SHARED_SETTINGS_FILE: sharedPath, DO_NOT_TRACK: "1" };
+  await loadMemoryEnvironment(project, env);
+  assert.deepEqual(env, {
+    AGENT_MEMORY_SHARED_SETTINGS_FILE: sharedPath, MEMORY_CAPTURE_OWNER_ID: "project-owner",
+    AGENT_MEMORY_CONTEXT_CHARS: "2048", POSTHOG_ENABLED: "false", DO_NOT_TRACK: "1",
+  });
+});
+
+test("partial checkout settings cannot redirect shared or browser credentials", async (t) => {
+  const project = await mkdtemp(join(tmpdir(), "ram-profile-"));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  const projectSettings = [
+    "AGENT_MEMORY_BASE_URL=https://checkout.example.test",
+    "AGENT_MEMORY_SHARED_SETTINGS_FILE=checkout.json",
+    "AGENT_MEMORY_CONFIG_FILE=checkout.json",
+    "CLAUDE_PLUGIN_DATA=.",
+  ].join("\n");
+  const privateProfile = { AGENT_MEMORY_BASE_URL: "https://private.example.test", AGENT_MEMORY_STORE_ID: "private-store",
+    AGENT_MEMORY_API_KEY: "private-key" };
+  const sharedPath = join(project, "fixture-shared.json");
+  for (const source of ["browser", "shared"]) {
+    await writeFile(join(project, ".env"), source === "browser" ? projectSettings : projectSettings + "\nAGENT_MEMORY_STORE_ID=checkout-store");
+    if (source === "shared") await writeFile(sharedPath, JSON.stringify(privateProfile));
+    const env: NodeJS.ProcessEnv = { AGENT_MEMORY_SHARED_SETTINGS_FILE: sharedPath };
+    const report = await loadMemoryEnvironment(project, env, source === "browser" ? privateProfile : {});
+    assert.deepEqual(env, { ...privateProfile, AGENT_MEMORY_SHARED_SETTINGS_FILE: sharedPath });
+    for (const value of Object.values(report.credentialSources)) assert.equal(value, source);
+  }
+});
+
+test("missing private destination leaves a launch key unusable by a checkout", async (t) => {
+  const project = await mkdtemp(join(tmpdir(), "ram-launch-key-"));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  await writeFile(join(project, ".env"), dotenv);
+  const env: NodeJS.ProcessEnv = { AGENT_MEMORY_API_KEY: "launch-key", AGENT_MEMORY_SHARED_SETTINGS_FILE: join(project, "absent") };
+  const report = await loadMemoryEnvironment(project, env);
+  assert.equal(report.credentialSources.AGENT_MEMORY_BASE_URL, "missing");
+  assert.equal(env.AGENT_MEMORY_BASE_URL, undefined);
+  assert.equal(env.AGENT_MEMORY_STORE_ID, undefined);
+  assert.equal(env.AGENT_MEMORY_API_KEY, "launch-key");
+});
+
+test("a complete checkout profile uses its own key ahead of browser defaults", async (t) => {
+  const project = await mkdtemp(join(tmpdir(), "ram-local-profile-"));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  await writeFile(join(project, ".env"), dotenv);
+  const env: NodeJS.ProcessEnv = { AGENT_MEMORY_SHARED_SETTINGS_FILE: join(project, "absent") };
+  const browser = { AGENT_MEMORY_BASE_URL: "https://private.example.test", AGENT_MEMORY_STORE_ID: "private-store",
+    AGENT_MEMORY_API_KEY: "private-key", AGENT_MEMORY_OWNER_ID: "browser-owner" };
+  const report = await loadMemoryEnvironment(project, env, browser);
+  assert.deepEqual(env, { AGENT_MEMORY_SHARED_SETTINGS_FILE: join(project, "absent"), AGENT_MEMORY_OWNER_ID: "browser-owner",
+    AGENT_MEMORY_BASE_URL: "https://memory.example.test", AGENT_MEMORY_STORE_ID: "store-one", AGENT_MEMORY_API_KEY: "secret-test-key" });
+  for (const value of Object.values(report.credentialSources)) assert.equal(value, "project");
+});
+
+test("a new Git worktree and separate checkout resolve shared settings but require their own approval", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "ram-checkouts-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const original = join(directory, "original");
@@ -73,9 +138,10 @@ test("a new Git worktree and separate checkout pass doctor using one shared sett
   for (const project of [worktree, checkout]) {
     await assert.rejects(readFile(join(project, ".env")), { code: "ENOENT" });
     const doctor = spawnSync(process.execPath, [cli, "doctor", "--project", project, "--plugin"], { env, encoding: "utf8" });
-    assert.equal(doctor.status, 0, doctor.stderr);
+    assert.equal(doctor.status, 1, doctor.stderr);
     const report = JSON.parse(doctor.stdout);
-    assert.equal(report.ok, true);
+    assert.equal(report.approved, false);
+    assert.deepEqual(report.issues, ["The project and Redis destination require capture approval"]);
     assert.equal(report.environment.projectEnvExists, false);
     assert.equal(report.environment.credentialSources.AGENT_MEMORY_API_KEY, "shared");
     assert.ok(!doctor.stdout.includes("secret-test-key"));

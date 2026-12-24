@@ -156,8 +156,9 @@ test("CLI installs and diagnoses a configured project without network access", a
     const doctor = spawnSync(process.execPath, [cli, "doctor", "--project", project], {
       encoding: "utf8",
     });
-    assert.equal(doctor.status, 0, doctor.stderr);
-    assert.deepEqual(JSON.parse(doctor.stdout).issues, []);
+    assert.equal(doctor.status, 1, doctor.stderr);
+    assert.equal(JSON.parse(doctor.stdout).approved, false);
+    assert.deepEqual(JSON.parse(doctor.stdout).issues, ["The project and Redis destination require capture approval"]);
   } finally {
     await rm(project, { recursive: true, force: true });
   }
@@ -184,7 +185,8 @@ test("CLI configures and diagnoses a plugin-managed project without project hook
     const doctor = spawnSync(process.execPath, [cli, "doctor", "--plugin", "--project", project], {
       encoding: "utf8",
     });
-    assert.equal(doctor.status, 0, doctor.stderr);
+    assert.equal(doctor.status, 1, doctor.stderr);
+    assert.equal(JSON.parse(doctor.stdout).approved, false);
     assert.equal(JSON.parse(doctor.stdout).hookSource, "plugin");
     await assert.rejects(readFile(join(project, ".codex", "hooks.json")), { code: "ENOENT" });
   } finally {

@@ -11,7 +11,4 @@ if [[ ! -f "$CAPTURE_BRIDGE_DIR/dist/src/capture-cli.js" ]]; then
   print -u2 'Redis capture: run npm run build in the bridge project first.'
   exit 1
 fi
-if [[ -f "$CAPTURE_BRIDGE_DIR/.env" ]]; then
-  exec node --env-file="$CAPTURE_BRIDGE_DIR/.env" "$CAPTURE_BRIDGE_DIR/dist/src/capture-cli.js" "$@"
-fi
 exec node "$CAPTURE_BRIDGE_DIR/dist/src/capture-cli.js" "$@"

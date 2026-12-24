@@ -5,7 +5,7 @@ description: Configure, diagnose, retry, or import Redis Agent Memory for the cu
 
 # Set up Redis Agent Memory
 
-Use this workflow only in a local desktop chat. The plugin hook is global, but it is intentionally a no-op until the current project contains `.memory-capture.json`.
+Use this workflow only in a local desktop chat. The plugin hook is global, but it is intentionally a no-op until the current project has an enabled policy and the user approves its Redis destination.
 
 ## Locate the packaged CLI
 
@@ -29,7 +29,7 @@ If credentials are missing, ask the user to fill in these values locally; never 
 - `AGENT_MEMORY_STORE_ID`
 - `AGENT_MEMORY_API_KEY`
 
-Then run `doctor --project <repository-root> --plugin`. Start a new local chat after the plugin hook has been reviewed and trusted.
+Run `configure` again to display the effective project path, Redis URL and store ID. Ask whether the user approves sending future prompts, responses, eligible observations, queued writes, and recall queries there. After confirmation, repeat the configure command with `--approve-url URL --approve-store ID` using those exact values. Existing installations need approval once per checkout and again when the destination changes. Then run `doctor --project <repository-root> --plugin`. Start a new local chat after the plugin hook has been reviewed and trusted.
 
 ## Operate capture
 

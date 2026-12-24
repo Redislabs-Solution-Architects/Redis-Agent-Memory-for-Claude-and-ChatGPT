@@ -1,3 +1,4 @@
+import { approveFixture } from "../scripts/capture-fixture.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -18,6 +19,7 @@ test("packaged capture: scoped session delivery, compatibility, and extraction v
   const run = randomUUID();
   const config = captureConfigSchema.parse({ ownerId: `e2e-${run}`, namespace: "capture-session-e2e", sessionId: `task-${run}`, promptRecall: false, recallLimit: 0 });
   const directory = await mkdtemp(join(tmpdir(), "ram-live-session-"));
+  t.after(approveFixture(resolve("plugins/redis-agent-memory/server/capture-cli.js"), directory, process.env));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, ".memory-capture.json"), JSON.stringify(config));
   const sessionId = scope(config, directory, "claude", { hook_event_name: "Stop", session_id: run }).session;

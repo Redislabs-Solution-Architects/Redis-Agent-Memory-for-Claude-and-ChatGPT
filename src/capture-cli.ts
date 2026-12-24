@@ -2,16 +2,18 @@
 import { boundedContext, uniqueMemories } from "./context-budget.js";
 import { readDiagnostics, recordDiagnostic, emptyRecall, memoryIds, type RecallDiagnostic } from "./diagnostics.js";
 import { checkMarker, queueCheck, verifyCheck } from "./memory-check.js";
+import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { ImportWatcher } from "./import-watch.js";
 import { captureConfigSchema, checkpointPlan, redactCaptureText, enqueue, flush, makeEntry, pendingCount, projectNamespace, scope, type CaptureTransport, type HookInput, type QueueEntry } from "./capture.js";
 import { automaticCheckpointId, canonicalCheckpointId, pendingCheckpoints } from "./automatic-checkpoint.js";
 import { captureHooksInstalled, configureCaptureProject, installCapture, uninstallCapture } from "./capture-install.js";
+import { approveCapture, captureApproved, captureDestination, revokeCapture } from "./capture-enrollment.js";
 import { enqueueImport, planChatGptImport, planClaudeImport, type ImportProvider } from "./claude-import.js";
 import { planIcmImport } from "./icm-import.js";
 import { resolveFeatures } from "./features.js";
@@ -24,9 +26,10 @@ import {
   uninstallClaudeDesktopBridge,
 } from "./claude-desktop-install.js";
 import { loadMemoryEnvironment, shareProjectSettings } from "./shared-settings.js";
+import { readMemorySettings } from "./memory-setup.js";
 import { defaultOwnerId } from "./identity.js";
 import { loadProjectGuardrails, guardrailInstructions, sanitizeMemory } from "./privacy.js";
-import { recallNamespaces } from "./project-identity.js";
+import { gitProjectRoot, recallNamespaces } from "./project-identity.js";
 import { recallPrompt, type PromptSearch } from "./prompt-recall.js";
 import { namespaceResolver } from "./namespace-resolver.js";
 import { codexCaptureEvents, claudeCaptureEvents } from "./hook-observations.js";
@@ -52,7 +55,11 @@ function option(name: string): string | undefined {
   return value;
 }
 let inferredRoot = process.cwd();
-try { inferredRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]}).trim(); } catch {}
+try {
+  const top = realpathSync(gitProjectRoot(inferredRoot));
+  const fromTop = relative(top, realpathSync(inferredRoot));
+  if (!isAbsolute(fromTop) && fromTop !== ".." && !fromTop.startsWith(`..${sep}`)) inferredRoot = top;
+} catch {}
 const projectRoot = resolve(option("--project") ?? process.env.MEMORY_CAPTURE_PROJECT_ROOT ?? inferredRoot);
 const queue = join(projectRoot, ".memory-capture", "queue");
 const diagnostics = join(projectRoot, ".memory-capture", "diagnostics");
@@ -93,16 +100,28 @@ async function main() {
     output(await shareProjectSettings(projectRoot, process.env, process.argv.includes("--replace")));
     return;
   }
+  const destination = captureDestination(process.env.AGENT_MEMORY_BASE_URL, process.env.AGENT_MEMORY_STORE_ID);
+  const approvalStep = "Review the project, Redis URL and store ID, then run configure --approve-url URL --approve-store ID for this project.";
   if (mode === "configure") {
+    const url = option("--approve-url");
+    const store = option("--approve-store");
+    if (url !== undefined || store !== undefined) {
+      const requested = captureDestination(url, store);
+      if (!destination || !requested || requested.url !== destination.url || requested.storeId !== destination.storeId) {
+        throw new Error("The approved URL and store ID must match the effective Redis destination.");
+      }
+      await approveCapture(projectRoot, destination);
+      // Explicit imports can use this destination without creating a hook policy.
+      output({ projectRoot, destination, approved: true });
+      return;
+    }
     const configured = await configureCaptureProject(projectRoot);
-    const environment = await loadMemoryEnvironment(projectRoot);
-    const ready = Object.values(environment.credentialSources).every((source) => source !== "missing");
+    const approved = await captureApproved(projectRoot, destination);
     output({
       ...configured,
-      environment,
-      nextStep: ready
-        ? "Redis settings are available. Run doctor --plugin, then start a new local chat with the plugin enabled."
-        : "Fill the missing Redis values in .env or configure shared settings, then start a new local chat with the plugin enabled.",
+      environment: { ...environment, projectEnvExists: true },
+      destination, approved,
+      nextStep: approved ? "Run doctor --plugin before starting a new local chat with the plugin enabled." : approvalStep,
     });
     return;
   }
@@ -129,7 +148,7 @@ async function main() {
     );
     output({
       ...installed,
-      nextStep: "Fill the Redis values in .env, then review and trust the hooks in Codex.",
+      nextStep: `Fill the Redis values in .env and review the hooks in Codex. ${approvalStep}`,
     });
     return;
   }
@@ -141,6 +160,7 @@ async function main() {
       });
       return;
     }
+    await revokeCapture(projectRoot);
     output({
       ...(await uninstallCapture(projectRoot)),
       preserved: [".env", ".memory-capture.json", ".memory-capture/"],
@@ -155,6 +175,7 @@ async function main() {
       "Commands:",
       "  feedback   Send feedback from stdin to PostHog (--category bug|feature|general, --rating 1-5)",
       "  configure  Create default-enabled capture config without project hooks",
+      "             --approve-url URL --approve-store ID authorizes capture to this destination",
       "  share-settings  Save this project's Redis settings for all configured checkouts (--replace to overwrite)",
       "  install    Install project-scoped Codex hooks and local config",
       "  doctor     Check hook, config, credentials, and retry queue state",
@@ -193,6 +214,9 @@ async function main() {
     return;
   }
 
+  // Hooks must not consume stdin, create a pending entry, or search until approved.
+  const approved = await captureApproved(projectRoot, destination);
+  if (mode === "hook" && !approved) { output({}); return; }
   let guardrails: ReturnType<typeof loadProjectGuardrails>;
   try { guardrails = loadProjectGuardrails(projectRoot); }
   catch (error) {
@@ -250,6 +274,7 @@ async function main() {
     }
     const hooksInstalled = pluginMode || await captureHooksInstalled(projectRoot);
     if (!hooksInstalled) issues.push("Codex capture hooks are not installed");
+    if (!approved) issues.push("The project and Redis destination require capture approval");
     for (const name of ["AGENT_MEMORY_BASE_URL", "AGENT_MEMORY_STORE_ID", "AGENT_MEMORY_API_KEY"]) {
       if (!process.env[name]?.trim()) issues.push(`Missing ${name} in the environment, project .env, or shared settings`);
     }
@@ -259,6 +284,8 @@ async function main() {
       projectRoot,
       environment,
       enabled,
+      approved,
+      ...(!approved ? { nextStep: approvalStep } : {}),
       hooksInstalled,
       hookSource: pluginMode ? "plugin" : "project",
       hookActivation: "unknown",
@@ -417,7 +444,7 @@ async function main() {
     config = captureConfigSchema.parse({ ...config, guardrails });
     if (mode === "status") {
       const resolved = scope(config, projectRoot, source, {hook_event_name: "SessionStart", session_id: "status"});
-      output({ environment, enabled: config.enabled, guardrails, ownerId: resolved.owner, namespace: resolved.namespace, legacyNamespaces: resolved.legacyNamespaces, source, pending: await queueDepth(), diagnostics: await diagnosticStatus() });
+      output({ environment, approved, enabled: config.enabled, guardrails, ownerId: resolved.owner, namespace: resolved.namespace, legacyNamespaces: resolved.legacyNamespaces, source, pending: await queueDepth(), diagnostics: await diagnosticStatus() });
       return;
     }
     if (!config.enabled && mode !== "check") {
@@ -476,9 +503,13 @@ async function main() {
   recallRecorded = false;
   // Enqueue before touching the network so missing credentials/outages preserve the prompt.
   const key = process.env.AGENT_MEMORY_API_KEY;
-  const base = process.env.AGENT_MEMORY_BASE_URL;
-  const store = process.env.AGENT_MEMORY_STORE_ID;
-  if (!key || !base || !store) throw new Error("Capture credentials are not configured");
+  if (!key || !process.env.AGENT_MEMORY_BASE_URL || !process.env.AGENT_MEMORY_STORE_ID) throw new Error("Capture credentials are not configured");
+  // Manual retries, checks and imports can drain the same queue as the hooks.
+  if (!approved || !destination) {
+    console.error(approvalStep);
+    throw new Error("Capture destination has not been approved.");
+  }
+  const { url: base, storeId: store } = destination;
   const endpoint = new URL(base);
   if (!isAllowedMemoryEndpoint(endpoint)) throw new Error("Capture requires an HTTPS memory endpoint (or HTTP on loopback) without URL credentials");
   const deadline = AbortSignal.timeout(20000);
@@ -630,7 +661,9 @@ const command: Operation = (["check", "feedback", "share-settings", "configure",
   ?? (["--help", "-h"].includes(mode) ? "help" : "unknown");
 
 async function run() {
-  environment = await loadMemoryEnvironment(projectRoot);
+  const settingsPath = option("--settings");
+  const browser = settingsPath ? await readMemorySettings(settingsPath) : {};
+  environment = await loadMemoryEnvironment(projectRoot, process.env, browser);
   telemetry = createTelemetry("capture");
   // The import watcher owns its signals so it can finish its active queue write.
   installTelemetryLifecycle(telemetry, mode !== "watch-imports");
