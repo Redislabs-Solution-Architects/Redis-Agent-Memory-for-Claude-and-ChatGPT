@@ -256,10 +256,15 @@ async function sourceDocuments(inputPath: string): Promise<Array<{ name: string;
   const archive = unzipSync(bytes, {
     filter(file) {
       if (!candidate(file.name)) return false;
-      if (file.originalSize > maximumFileBytes) {
+      // fflate copies size bytes for stored members and reserves originalSize for DEFLATE.
+      const outputBytes = file.compression === 0 ? file.size : file.originalSize;
+      if (outputBytes !== file.originalSize) {
+        throw new Error("Stored ZIP member has inconsistent sizes");
+      }
+      if (outputBytes > maximumFileBytes) {
         throw new Error(`Export member ${file.name} exceeds the 100 MiB safety limit`);
       }
-      extractedBytes += file.originalSize;
+      extractedBytes += outputBytes;
       if (extractedBytes > maximumExtractedBytes) {
         throw new Error("Export exceeds the 500 MiB extracted-data safety limit");
       }

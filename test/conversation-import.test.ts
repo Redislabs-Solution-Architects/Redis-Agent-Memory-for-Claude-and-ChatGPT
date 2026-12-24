@@ -99,6 +99,28 @@ test("ZIP and memory-text imports redact credentials and deduplicate queued reco
   }
 });
 
+test("stored ZIP memories require matching stored and uncompressed lengths", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "ram-stored-export-"));
+  const input = join(directory, "export.zip");
+  try {
+    const memory = strToU8("Prefer TypeScript");
+    const archive = Buffer.from(zipSync({ "memories.txt": memory }, { level: 0 }));
+    await writeFile(input, archive);
+    const plan = await planChatGptImport(input, options);
+    assert.deepEqual(plan.records.map(record => JSON.parse(record.text).content), ["Prefer TypeScript"]);
+
+    // This single-entry fixture has a 22-byte end record and no archive comment.
+    const directoryOffset = archive.readUInt32LE(archive.length - 22 + 16);
+    for (const declaredLength of [memory.length - 1, memory.length + 1]) {
+      archive.writeUInt32LE(declaredLength, directoryOffset + 24);
+      await writeFile(input, archive);
+      await assert.rejects(planChatGptImport(input, options), /Stored ZIP member has inconsistent sizes/);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("CLI previews by default and preserves write attempts for retry", async () => {
   const project = await mkdtemp(join(tmpdir(), "ram-import-cli-"));
   const input = join(project, "memories.md");
