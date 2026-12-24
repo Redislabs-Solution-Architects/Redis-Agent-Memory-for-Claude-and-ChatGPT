@@ -15,8 +15,9 @@ For automatic saving in the current local Claude Code project, run the bundled C
 
 ```sh
 node "${CLAUDE_PLUGIN_ROOT}/server/capture-cli.mjs" configure --project "${CLAUDE_PROJECT_DIR}" --settings "${CLAUDE_PLUGIN_DATA}/connection.json"
-node "${CLAUDE_PLUGIN_ROOT}/server/capture-cli.mjs" doctor --plugin --project "${CLAUDE_PROJECT_DIR}" --settings "${CLAUDE_PLUGIN_DATA}/connection.json"
 ```
+
+Show the user the project path and the effective Redis URL and store ID reported by `configure`. Ask whether they approve sending future prompts, responses, eligible observations, queued writes, and recall queries there. After confirmation, repeat the same command with `--approve-url URL --approve-store ID` using those exact values. Then run `doctor --plugin` with the same project and settings paths. Existing installations need this approval once per checkout and again when the destination changes. Never include the API key in the command or chat.
 
 Claude substitutes the plugin paths in this skill when loading it. These commands create a missing `.memory-capture.json` with capture enabled and ignore the local retry queue. Existing configuration, including an explicit opt-out, is preserved. Explain that prompts and available final responses will be saved to Redis and temporarily queued locally during outages. No `.env` edits are needed when the browser connection is configured. Hooks fill missing credentials from that file after environment, project, and shared settings, while MCP tools prefer saved browser settings over environment values. Check for conflicting connections if health passes but capture reaches another store. Capture uses the namespace label in `.memory-capture.json`, not the browser form's namespace resource ID or legacy namespace. Match the actual scope before claiming that saved tool records and captured messages are jointly searchable. The doctor checks local setup; it does not prove live delivery or hook activation.
 

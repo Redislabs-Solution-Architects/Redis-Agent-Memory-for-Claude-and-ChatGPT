@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -10,6 +10,14 @@ import type { MemoryGateway } from "../src/memory.js";
 import { MemorySetup, readMemorySettings } from "../src/memory-setup.js";
 
 const fields = { baseUrl: "https://memory.example.test/", storeId: "my-store", apiKey: "secret-value", namespace: "checkout" };
+
+test("incomplete saved settings cannot override part of the MCP connection", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ram-incomplete-profile-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "connection.json");
+  await writeFile(path, JSON.stringify({ AGENT_MEMORY_API_KEY: "saved-key" }));
+  await assert.rejects(readMemorySettings(path), /Run memory_setup/);
+});
 
 test("browser setup saves private settings without returning the API key", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "ram-form-"));

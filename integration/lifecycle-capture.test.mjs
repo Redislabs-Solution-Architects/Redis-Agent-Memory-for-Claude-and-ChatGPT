@@ -1,3 +1,4 @@
+import { approveFixture } from "../scripts/capture-fixture.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -22,6 +23,7 @@ test("packaged Claude and Codex tool observations round-trip through live Redis 
   const config = captureConfigSchema.parse({ ownerId: `e2e-${run}`, namespace: "lifecycle-e2e",
     sessionId: `capture-${run}` });
   const directory = await mkdtemp(join(tmpdir(), "ram-live-lifecycle-"));
+  t.after(approveFixture(resolve("plugins/redis-agent-memory/server/capture-cli.js"), directory, process.env));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, ".memory-capture.json"), JSON.stringify(config));
   const ids = [];

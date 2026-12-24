@@ -67,9 +67,17 @@ function omitFileContents(value: unknown): unknown {
   return value;
 }
 
-function excerpt(value: unknown, limit: number): { text: string; truncated: boolean } | undefined {
-  if (value === undefined || limit === 0) return undefined;
-  const text = typeof value === "string" ? value : JSON.stringify(value);
+function correlation(value: unknown): string | undefined {
+  return typeof value === "string" ? value.slice(0, 200) : undefined;
+}
+
+function boundedSection(section: { text: unknown } | string | undefined, limit: number) {
+  if (!limit || section === undefined) return undefined;
+  if (typeof section === "string") return section;
+  if (section.text === undefined) return undefined;
+  // A substituted key no longer identifies the field whose value it would expose.
+  const text = typeof section.text === "string" ? section.text : JSON.stringify(section.text,
+    (key, value) => key.includes("[REDACTED]") ? undefined : value);
   return { text: text.slice(0, limit), truncated: text.length > limit };
 }
 
@@ -89,23 +97,24 @@ export function observation(input: HookInput, policy: ObservationConfig, secrets
     toolName: input.tool_name, toolCallId: input.tool_use_id,
     agentId: input.agent_id, agentType: input.agent_type, taskId: input.task_id,
     // Pre captures input once; completion carries only result/error + correlation.
-    toolInput: event === "PreToolUse" ? omitFileContents(input.tool_input) : undefined,
-    toolOutput: event === "PostToolUse" ? (/^(?:Read|read_file)$/i.test(input.tool_name ?? "") ? "[file content omitted]" : input.tool_response)
-      : event === "SubagentStop" ? input.last_assistant_message : undefined,
-    error: input.error, interrupted: input.is_interrupt, durationMs: input.duration_ms,
-    taskSubject: input.task_subject, taskDescription: input.task_description,
-    notificationType: input.notification_type, message: input.message, title: input.title,
-    trigger: input.trigger, customInstructions: input.custom_instructions, reason: input.reason,
+    details: { text: {
+      toolInput: event === "PreToolUse" ? omitFileContents(input.tool_input) : undefined,
+      taskSubject: input.task_subject, taskDescription: input.task_description,
+      notificationType: input.notification_type, message: input.message, title: input.title,
+      trigger: input.trigger, customInstructions: input.custom_instructions, reason: input.reason,
+    } },
+    outcome: { text: {
+      toolOutput: event === "PostToolUse" ? (/^(?:Read|read_file)$/i.test(input.tool_name ?? "") ? "[file content omitted]" : input.tool_response)
+        : event === "SubagentStop" ? input.last_assistant_message : undefined,
+      error: input.error, interrupted: input.is_interrupt, durationMs: input.duration_ms,
+    } },
   }, secrets, guardrails);
   return {
-    toolName: excerpt(safe.toolName, 200)?.text,
-    toolCallId: excerpt(safe.toolCallId, 200)?.text,
-    agentId: excerpt(safe.agentId, 200)?.text, agentType: excerpt(safe.agentType, 200)?.text,
-    taskId: excerpt(safe.taskId, 200)?.text,
-    details: excerpt({ toolInput: safe.toolInput, taskSubject: safe.taskSubject, taskDescription: safe.taskDescription,
-      notificationType: safe.notificationType, message: safe.message, title: safe.title,
-      trigger: safe.trigger, customInstructions: safe.customInstructions, reason: safe.reason }, policy.inputChars),
-    outcome: excerpt({ toolOutput: safe.toolOutput, error: safe.error, interrupted: safe.interrupted,
-      durationMs: safe.durationMs }, policy.outputChars),
+    toolName: correlation(safe.toolName),
+    toolCallId: correlation(safe.toolCallId),
+    agentId: correlation(safe.agentId), agentType: correlation(safe.agentType),
+    taskId: correlation(safe.taskId),
+    details: boundedSection(safe.details, policy.inputChars),
+    outcome: boundedSection(safe.outcome, policy.outputChars),
   };
 }

@@ -5,13 +5,21 @@ import { dirname, join } from "node:path";
 import { parseEnv } from "node:util";
 import { isAllowedMemoryEndpoint } from "./endpoint.js";
 
-export const memorySettingKeys = [
+export const connectionKeys = [
   "AGENT_MEMORY_BASE_URL", "AGENT_MEMORY_STORE_ID", "AGENT_MEMORY_API_KEY",
+] as const;
+const optionalSettings = [
   "AGENT_MEMORY_OWNER_ID", "AGENT_MEMORY_NAMESPACE_ID", "AGENT_MEMORY_NAMESPACE", "AGENT_MEMORY_AGENT_ID",
   "AGENT_MEMORY_REDIS_URL", "AGENT_MEMORY_KEY_PREFIX", "AGENT_MEMORY_DATE_RECALL", "AGENT_MEMORY_STARTUP_RANKING",
   "AGENT_MEMORY_SUPERSESSION", "AGENT_MEMORY_GRAPH",
 ] as const;
-const credentials = memorySettingKeys.slice(0, 3);
+export const memorySettingKeys = [...connectionKeys, ...optionalSettings] as const;
+// Only application options belong in a checkout's dotenv file. In particular,
+// it must not select a private settings file or change the user's home directory.
+const projectOptions = [
+  "MEMORY_CAPTURE_OWNER_ID", "AGENT_MEMORY_CONTEXT_CHARS", "AGENT_MEMORY_DEBUG",
+  "POSTHOG_ENABLED", "POSTHOG_API_KEY", "POSTHOG_HOST", "POSTHOG_DISTINCT_ID", "DO_NOT_TRACK",
+] as const;
 const parseProjectEnv = (text: string): Record<string, string> => Object.fromEntries(
   Object.entries(parseEnv(text)).filter((entry): entry is [string, string] => entry[1] !== undefined),
 );
@@ -28,7 +36,7 @@ async function readOptional(path: string): Promise<string | undefined> {
   }
 }
 
-export async function loadMemoryEnvironment(projectRoot: string, env: NodeJS.ProcessEnv = process.env) {
+export async function loadMemoryEnvironment(projectRoot: string, env: NodeJS.ProcessEnv = process.env, browser: NodeJS.ProcessEnv = {}) {
   const projectEnvPath = join(projectRoot, ".env");
   const sharedPath = sharedSettingsPath(env);
   const [projectText, sharedText] = await Promise.all([readOptional(projectEnvPath), readOptional(sharedPath)]);
@@ -44,18 +52,33 @@ export async function loadMemoryEnvironment(projectRoot: string, env: NodeJS.Pro
       }
     }
   } catch { throw new Error("Invalid Redis settings file. Check the project .env or shared settings JSON locally."); }
+  const layers = [
+    { name: "project", values: project }, { name: "shared", values: shared }, { name: "browser", values: browser },
+  ] as const;
+  // Host overrides may complete a single profile. Only host-owned profiles
+  // may supply the destination for a key inherited from the launch environment.
+  const profiles = env.AGENT_MEMORY_API_KEY?.trim() ? layers.slice(1) : layers;
+  const profile = profiles.find(({ values }) => connectionKeys.every(key => env[key]?.trim() || values[key]?.trim()));
   const sources: Record<string, string> = {};
-  for (const key of memorySettingKeys) {
-    // Empty installer templates should not shadow configured shared credentials.
-    const source = env[key]?.trim() ? "environment" : project[key]?.trim() ? "project" : shared[key]?.trim() ? "shared" : "missing";
-    if (source === "project") env[key] = project[key];
-    else if (source === "shared") env[key] = shared[key];
-    if (credentials.includes(key)) sources[key] = source;
+  for (const key of connectionKeys) {
+    if (env[key]?.trim()) {
+      sources[key] = "environment";
+      continue;
+    }
+    // Keep a key available for queue redaction even without a destination.
+    const layer = profile ?? (key === "AGENT_MEMORY_API_KEY" ? layers.find(({ values }) => values[key]?.trim()) : undefined);
+    const value = layer?.values[key];
+    if (value) env[key] = value;
+    else delete env[key];
+    sources[key] = layer?.name ?? "missing";
   }
-  // Preserve the old project dotenv behavior for non-Redis options such as
-  // MEMORY_CAPTURE_OWNER_ID; never import arbitrary keys from the shared file.
-  for (const [key, value] of Object.entries(project)) {
-    if (!(memorySettingKeys as readonly string[]).includes(key) && env[key] === undefined) env[key] = value;
+  for (const key of optionalSettings) {
+    if (env[key]?.trim()) continue;
+    const layer = layers.find(({ values }) => values[key]?.trim());
+    if (layer) env[key] = layer.values[key];
+  }
+  for (const key of projectOptions) {
+    if (env[key] === undefined && project[key] !== undefined) env[key] = project[key];
   }
   return { projectEnvPath, projectEnvExists: projectText !== undefined, sharedSettingsPath: sharedPath,
     sharedSettingsExists: sharedText !== undefined, credentialSources: sources };
@@ -67,7 +90,7 @@ export async function shareProjectSettings(projectRoot: string, env: NodeJS.Proc
   let project: Record<string, string>;
   try { project = parseProjectEnv(text); } catch { throw new Error("Could not parse the project .env. Check it locally."); }
   const values = Object.fromEntries(memorySettingKeys.filter((key) => project[key]?.trim()).map((key) => [key, project[key]]));
-  for (const key of credentials) {
+  for (const key of connectionKeys) {
     if (!values[key]?.trim()) throw new Error(`Project .env is missing ${key}; shared settings were not changed.`);
   }
   try {

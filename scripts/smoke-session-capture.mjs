@@ -1,3 +1,4 @@
+import { approveFixture } from "./capture-fixture.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -5,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+const revocations = [];
 const directory = await mkdtemp(join(tmpdir(), "ram-session-packaged-"));
 try {
   const mock = resolve("scripts/agent-memory-mock.mjs");
@@ -15,14 +17,16 @@ try {
     const config = { enabled: true, ownerId: "owner", namespace: "project", promptRecall: false, recallLimit: 0 };
     await writeFile(join(project, ".memory-capture.json"), JSON.stringify(config));
     const cli = join(installed, "server", source === "claude" ? "capture-cli.mjs" : "capture-cli.js");
+    const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+      NODE_OPTIONS: "--import=" + pathToFileURL(mock).href, TEST_DATABASE: database,
+      AGENT_MEMORY_BASE_URL: "https://memory.example.test", AGENT_MEMORY_STORE_ID: "test", AGENT_MEMORY_API_KEY: "test-key",
+      AGENT_MEMORY_DEBUG: "true", // Even parent SDK debug settings must not expose request content/headers.
+      AGENT_MEMORY_CONFIG_FILE: join(directory, "absent-settings.json"), AGENT_MEMORY_SHARED_SETTINGS_FILE: join(directory, "absent-shared.json") };
+    revocations.push(approveFixture(cli, project, env));
     function run(mode, payload, testMode = "success") {
       const result = spawnSync(process.execPath, [cli, mode, source, "--project", project], {
         cwd: project, encoding: "utf8", input: payload ? JSON.stringify(payload) : undefined,
-        env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
-          NODE_OPTIONS: "--import=" + pathToFileURL(mock).href, TEST_DATABASE: database, TEST_MODE: testMode,
-          AGENT_MEMORY_BASE_URL: "https://memory.example.test", AGENT_MEMORY_STORE_ID: "test", AGENT_MEMORY_API_KEY: "test-key",
-          AGENT_MEMORY_DEBUG: "true", // Even parent SDK debug settings must not expose request content/headers.
-          AGENT_MEMORY_CONFIG_FILE: join(directory, "absent-settings.json"), AGENT_MEMORY_SHARED_SETTINGS_FILE: join(directory, "absent-shared.json") },
+        env: { ...env, TEST_MODE: testMode },
       });
       assert.equal(result.status, 0, result.stderr);
       assert(!result.stderr.includes("test-key") && !result.stdout.includes("test-key"));
@@ -59,4 +63,7 @@ try {
     assert.match(packet.checkpoint.text, /Agreed on three/);
     console.log(`${source}: packaged session-first capture, session/long-term failure independence, lost-response reconciliation, replay, ownership, namespace scope, privacy, and diagnostics passed.`);
   }
-} finally { await rm(directory, { recursive: true, force: true }); }
+} finally {
+  for (const revoke of revocations) revoke();
+  await rm(directory, { recursive: true, force: true });
+}

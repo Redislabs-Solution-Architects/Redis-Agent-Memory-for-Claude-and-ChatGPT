@@ -10,20 +10,20 @@ export function checkMarker(value = `ram-diagnostic-${randomUUID()}`): string {
   return value;
 }
 // Queue before connecting, just like a real UserPromptSubmit. Do not bypass opt-outs.
-export async function queueCheck(config: CaptureConfig, root: string, source: string, queue: string, marker: string, secrets: string[]) {
+export async function queueCheck(config: CaptureConfig, root: string, source: string, queue: string, destinationId: string | null, marker: string, secrets: string[]) {
   const input = { hook_event_name: "UserPromptSubmit", session_id: marker, turn_id: marker, prompt: marker };
   const entry = makeEntry(config, root, source, input, secrets);
   if (!entry || JSON.parse(entry.memories[0].text).content !== marker) {
     throw new Error("Check marker blocked by capture policy; review enabled, capturePrompts, and redaction settings");
   }
-  await enqueue(queue, entry, secrets, config.guardrails);
+  await enqueue(queue, destinationId, entry, secrets, config.guardrails);
   return scope(config, root, source, input);
 }
 export async function verifyCheck(config: CaptureConfig, resolved: { owner: string; namespace: string; legacyNamespaces?: string[] }, marker: string,
   queue: string, storage: CaptureTransport, search: PromptSearch, secrets: string[], verifyOnly = false) {
   let delivery: "acknowledged" | "pending" | "not-tested" = verifyOnly ? "not-tested" : "pending";
   if (!verifyOnly) {
-    try { const result = await flush(queue, storage, secrets, config.guardrails, config.observations, config); if (!result.busy && result.pending === 0) delivery = "acknowledged"; }
+    try { const result = await flush(queue, storage, secrets, config.guardrails, config.observations, config); if (!result.busy && result.pending === (result.held ?? 0)) delivery = "acknowledged"; }
     catch { /* Retain marker and other pending writes for normal retries. */ }
   }
   let recall = emptyRecall("unavailable");

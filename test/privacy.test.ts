@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { redactSensitiveText, sanitizeMemory } from "../src/privacy.js";
+import { Script } from "node:vm";
+import { redactSensitiveText, sanitizeCapturedText, sanitizeMemory } from "../src/privacy.js";
 
 test("redacts recognized credentials and PII while preserving useful context", () => {
   const examples = [
@@ -21,6 +22,21 @@ test("nested metadata strips sensitive values, including escaped and non-string 
   assert.deepEqual(safe, { nested: [{ password: "[REDACTED]", email: "[REDACTED]", ssn: "[REDACTED]" }], notes: "[REDACTED]" });
 });
 
+test("email redaction preserves punctuation and resumes after incomplete addresses", () => {
+  assert.equal(
+    redactSensitiveText("build-tool@localhost (First.Last+tag@sub.example.org), draft@owner@example.net."),
+    "build-tool@localhost ([REDACTED]), draft@[REDACTED].",
+  );
+  assert.equal(redactSensitiveText("a@b.co-next@c.org"), "[REDACTED][REDACTED]");
+});
+
+test("URL redaction preserves the scheme and host around multi-colon credentials", () => {
+  assert.equal(
+    redactSensitiveText("git+ssh://user:first:second@host/path and redis://host:6379"),
+    "git+ssh://[REDACTED]@host/path and redis://host:6379",
+  );
+});
+
 test("category overrides preserve selected PII while retaining mandatory configured secrets", () => {
   const policy = { redact: { email: false, credentials: false } };
   assert.equal(redactSensitiveText("person@example.com", [], policy), "person@example.com");
@@ -36,6 +52,21 @@ test("custom fields, custom patterns, and optional context filtering apply recur
     sensitiveFields: ["employeeCode"], customPatterns: ["CLIENT-[0-9]+"], omitFields: ["branch"],
   });
   assert.deepEqual(safe, {nested: {employeeCode: "[REDACTED]", note: "[REDACTED]"}});
+});
+
+test("custom patterns redact plain text globally in policy order", () => {
+  const policy = { customPatterns: ["CLIENT-[0-9]+", "\\[REDACTED\\]-private"] };
+  assert.equal(sanitizeCapturedText("client-12-private and CLIENT-34", [], policy), "[REDACTED] and [REDACTED]");
+});
+
+test("a custom redaction deadline aborts a structured envelope without retrying it as text", t => {
+  const attempt = t.mock.method(Script.prototype, "runInNewContext", (..._args: Parameters<Script["runInNewContext"]>) => {
+    throw new Error("Script execution timed out");
+  });
+  const policy = { customPatterns: ["CLIENT-[0-9]+", "internal"] };
+  assert.throws(() => sanitizeCapturedText('{"note":"client-12"}', [], policy), /Custom redaction could not complete/);
+  assert.equal(attempt.mock.callCount(), 1);
+  assert.deepEqual(attempt.mock.calls[0].arguments[1], { timeout: 100 });
 });
 
 test("invalid project policies fail closed without exposing configuration values", async () => {

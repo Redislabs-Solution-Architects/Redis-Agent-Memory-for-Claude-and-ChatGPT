@@ -1,3 +1,4 @@
+import { approveFixture } from "../scripts/capture-fixture.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -52,6 +53,7 @@ test("live store: ICM import, date windows, pinned topics, and supersession", { 
   ];
   const input = join(directory, "icm.jsonl");
   await writeFile(input, exported.map(entry => JSON.stringify(entry)).join("\n"));
+  t.after(approveFixture(resolve("dist/src/capture-cli.js"), directory, process.env));
   const imported = spawnSync(process.execPath, [resolve("dist/src/capture-cli.js"), "import-icm", "--input", input, "--owner", ownerId,
     "--namespace", namespace, "--project", directory, "--write"], { cwd: directory, encoding: "utf8", timeout: 60000, env: process.env });
   assert.equal(imported.status, 0, "import-icm --write failed");

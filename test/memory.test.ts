@@ -191,6 +191,32 @@ test("append and both checkpoint write branches sanitize text and nested metadat
   assert(sent.includes("[REDACTED]"));
 });
 
+test("append applies the active redaction rules to numeric metadata", async () => {
+  const client = new FakeClient();
+  const cardLike = 1234567890123456;
+  const metadata = {
+    identifiers: [String(cardLike), cardLike],
+    captureSequence: cardLike,
+    metrics: { count: 7, elapsed: 0.25 },
+  };
+  const input = { sessionId: "privacy-test", role: "USER" as const, text: "Record measurements", metadata };
+
+  await new MemoryGateway(client, config).append(input);
+  assert.deepEqual(client.added[0].metadata, {
+    identifiers: ["[REDACTED]", "[REDACTED]"],
+    captureSequence: "[REDACTED]",
+    metrics: { count: 7, elapsed: 0.25 },
+  });
+
+  const guardrails = { redact: { financial: false }, customPatterns: ["^7$"] };
+  await new MemoryGateway(client, { ...config, guardrails }).append(input);
+  assert.deepEqual(client.added[1].metadata, {
+    identifiers: [String(cardLike), cardLike],
+    captureSequence: cardLike,
+    metrics: { count: "[REDACTED]", elapsed: 0.25 },
+  });
+});
+
 test("MCP writes honor project policy for roles, metadata, and checkpoints", async () => {
   const client = new FakeClient();
   const gateway = new MemoryGateway(client, {...config, guardrails: {

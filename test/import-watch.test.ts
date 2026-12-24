@@ -13,7 +13,7 @@ async function fixture(run: (options: WatchImportOptions) => Promise<void>) {
     await mkdir(join(root, "incoming", "claude"), { recursive: true });
     await mkdir(join(root, "incoming", "chatgpt"), { recursive: true });
     await run({ directory: join(root, "incoming"), stateDirectory: join(root, "state"),
-      queue: join(root, "queue"), ownerId: "test-owner", namespace: "test-project", write: true, settleMs: 0 });
+      queue: join(root, "queue"), destinationId: "test-store", ownerId: "test-owner", namespace: "test-project", write: true, settleMs: 0 });
   } finally { await rm(root, { recursive: true, force: true }); }
 }
 
@@ -23,6 +23,31 @@ const claude = (text: string) => JSON.stringify([{
 const chatgpt = JSON.stringify([{ id: "gpt-chat", title: "History", mapping: {
   first: { message: { id: "gpt-message", author: { role: "user" }, content: { parts: ["Remember this"] } } },
 } }]);
+
+test("linked provider folders are ignored in preview and write mode", async () => {
+  for (const provider of ["claude", "chatgpt"] as const) {
+    await fixture(async options => {
+      const outside = join(options.directory, "..", "outside");
+      await mkdir(outside);
+      await writeFile(join(outside, "note.txt"), "Synthetic note outside the import root");
+      const folder = join(options.directory, provider);
+      await rm(folder, { recursive: true });
+      await symlink(outside, folder, process.platform === "win32" ? "junction" : "dir");
+
+      const watcher = new ImportWatcher();
+      assert.deepEqual(await watcher.scan({ ...options, write: false }), []);
+      assert.deepEqual(await watcher.scan(options), []);
+      await assert.rejects(readdir(options.queue), { code: "ENOENT" });
+      await assert.rejects(readdir(options.stateDirectory), { code: "ENOENT" });
+
+      const sibling = provider === "claude" ? "chatgpt" : "claude";
+      await writeFile(join(options.directory, sibling, "export.txt"), "Authorized note");
+      assert.deepEqual(await watcher.scan(options), [
+        { provider: sibling, file: "export.txt", status: "queued", records: 1, enqueued: 1 },
+      ]);
+    });
+  }
+});
 
 test("watcher imports both providers, redacts, and remembers queued files across restarts", async () => {
   await fixture(async options => {
@@ -52,7 +77,9 @@ test("preview never queues or checkpoints; scope and changed contents are reproc
     const path = join(options.directory, "claude", "history.json");
     await writeFile(path, claude("First"));
     const watcher = new ImportWatcher();
-    assert.equal((await watcher.scan({ ...options, write: false }))[0].status, "preview");
+    const [preview] = await watcher.scan({ ...options, write: false });
+    assert.equal(preview.status, "preview");
+    assert.equal(preview.records, 1);
     await assert.rejects(readdir(options.queue), { code: "ENOENT" });
     await assert.rejects(readdir(options.stateDirectory), { code: "ENOENT" });
     assert.deepEqual(await watcher.scan({ ...options, write: false }), []);

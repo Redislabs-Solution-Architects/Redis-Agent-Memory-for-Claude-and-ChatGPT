@@ -4,7 +4,8 @@ import { dirname, join, resolve } from "node:path";
 import { build } from "esbuild";
 
 const root = resolve(import.meta.dirname, "..");
-for (const [entry, name] of [["claude-plugin-entry.ts", "index.mjs"], ["claude-capture-entry.ts", "capture-cli.mjs"]]) {
+for (const [entry, name] of [["claude-plugin-entry.ts", "index.mjs"], ["claude-capture-entry.ts", "capture-cli.mjs"],
+  ["import-watch-worker.mts", "import-watch-worker.mjs"]]) {
   const output = join(root, "plugins/redis-agent-memory-claude/server", name);
   const result = await build({ entryPoints: [join(root, "src", entry)], outfile: output,
     bundle: true,

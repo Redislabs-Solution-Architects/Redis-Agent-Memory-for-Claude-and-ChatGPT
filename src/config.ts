@@ -1,3 +1,4 @@
+import { isAllowedMemoryEndpoint } from "./endpoint.js";
 import { loadProjectGuardrails, type Guardrails } from "./privacy.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -47,7 +48,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     features: projectFeatures(env, root),
     contextChars: contextChars(env.AGENT_MEMORY_CONTEXT_CHARS),
     guardrails: loadProjectGuardrails(env.MEMORY_CAPTURE_PROJECT_ROOT ?? env.CLAUDE_PROJECT_DIR ?? process.cwd()),
-    baseUrl: required(env, "AGENT_MEMORY_BASE_URL").replace(/\/+$/, ""),
+    baseUrl: memoryBaseUrl(required(env, "AGENT_MEMORY_BASE_URL")),
     storeId: required(env, "AGENT_MEMORY_STORE_ID"),
     apiKey: required(env, "AGENT_MEMORY_API_KEY"),
     ownerId: optional(env, "AGENT_MEMORY_OWNER_ID") ?? defaultOwnerId(),
@@ -57,6 +58,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     redisUrl: optional(env, "AGENT_MEMORY_REDIS_URL"),
     keyPrefix: keyPrefix(optional(env, "AGENT_MEMORY_KEY_PREFIX")),
   };
+}
+
+function memoryBaseUrl(value: string): string {
+  const url = URL.canParse(value) ? new URL(value) : undefined;
+  if (!url || !isAllowedMemoryEndpoint(url) || url.search || url.hash) {
+    throw new Error("AGENT_MEMORY_BASE_URL must be HTTPS or loopback HTTP without embedded credentials, query or fragment");
+  }
+  return url.href.replace(/\/+$/, "");
 }
 
 function contextChars(value?: string): number {

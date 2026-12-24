@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { redactSensitiveText, sanitizeMemory, type Guardrails } from "./privacy.js";
-import type { CapturedMemory } from "./capture.js";
+import { importMetadataBytes, ImportRecords } from "./import-records.js";
 import { importanceLevels, importanceTopic, preferenceTopic, type Importance } from "./importance.js";
 import type { ClaudeImportPlan } from "./claude-import.js";
 
@@ -19,6 +19,7 @@ export type IcmImportOptions = {
   /** Keep only ICM topics containing this text, case ignored. */
   topic?: string;
   limit?: number;
+  previewLimit?: number;
   secrets?: string[];
   guardrails?: Guardrails;
 };
@@ -31,6 +32,16 @@ function object(value: unknown): JsonObject | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as JsonObject : undefined;
 }
 function text(value: unknown): string | undefined { return typeof value === "string" && value.trim() ? value.trim() : undefined; }
+function keywords(value: unknown): string[] {
+  const found: string[] = [];
+  if (!Array.isArray(value)) return found;
+  for (const entry of value) {
+    const word = text(entry);
+    if (word) found.push(word);
+    if (found.length === 20) break;
+  }
+  return found;
+}
 function timestamp(value: unknown): string | undefined {
   const raw = text(value);
   const date = raw ? new Date(raw) : undefined;
@@ -43,6 +54,17 @@ function importance(value: unknown): Importance {
 /** Topics are short slugs so they stay valid filter values. */
 function slug(value: string): string {
   return value.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "untitled";
+}
+
+/** Rebuild searchable metadata from the sanitized envelope, including on queue retries. */
+export function icmMetadata(envelope: { topic?: string; kind?: string; importance?: string }) {
+  // Text rules can also redact the field name itself.
+  const topic = envelope.topic ?? "[REDACTED]";
+  const topics = ["icm-import"];
+  if (envelope.kind === "memory" || envelope.kind === "fact") topics.push(envelope.kind);
+  topics.push(`icm-${slug(topic)}`, importanceTopic(importance(envelope.importance)));
+  if (/^preference/i.test(topic)) topics.push(preferenceTopic);
+  return { topics, session_id: `icm-${digest(topic)}` };
 }
 
 export function parseIcmExport(raw: string): JsonObject[] {
@@ -71,7 +93,7 @@ function items(records: JsonObject[]): { items: Item[]; ignored: number } {
       const excerpt = text(record.raw_excerpt);
       found.push({ id, kind: "memory", topic: text(record.topic) ?? "untitled", importance: importance(record.importance),
         content: excerpt && excerpt !== summary ? `${summary}\n\n${excerpt}` : summary,
-        keywords: Array.isArray(record.keywords) ? record.keywords.flatMap(keyword => text(keyword) ? [text(keyword)!] : []).slice(0, 20) : [],
+        keywords: keywords(record.keywords),
         createdAt: timestamp(record.created_at) });
     } else if (record.type === "fact") {
       const entity = text(record.entity), key = text(record.key), value = text(record.value), id = text(record.id);
@@ -100,28 +122,30 @@ export function planIcmRecords(records: JsonObject[], options: IcmImportOptions,
   if (!parsed.items.length) throw new Error("No ICM memories or active facts found");
   const chosen = parsed.items.filter(item => selected(item, options)).slice(0, options.limit);
   const secrets = options.secrets ?? [];
-  const planned: CapturedMemory[] = chosen.flatMap(item => {
+  const planned = new ImportRecords(options.previewLimit);
+  for (const item of chosen) {
+    const metadataBytes = importMetadataBytes(item.id, item.topic, ...item.keywords, options.ownerId, options.namespace);
     const content = redactSensitiveText(item.content, secrets, options.guardrails);
-    const chunks = content.match(/[\s\S]{1,6000}/g) ?? [];
-    const topics = ["icm-import", item.kind, `icm-${slug(item.topic)}`, importanceTopic(item.importance)];
-    if (/^preference/i.test(item.topic)) topics.push(preferenceTopic);
-    return chunks.map((chunk, part) => ({
-      id: `icm-${digest(JSON.stringify([options.ownerId, options.namespace, item.kind, item.id, part, chunk]))}`,
-      text: JSON.stringify(sanitizeMemory({
+    planned.add(content, metadataBytes, (chunk, part, parts) => {
+      const envelope = sanitizeMemory({
         source: "icm-import", icmId: item.id, kind: item.kind, topic: item.topic, importance: item.importance,
-        keywords: item.keywords, originalCreatedAt: item.createdAt, part: part + 1, parts: chunks.length, content: chunk,
-      }, secrets, options.guardrails)),
-      memory_type: "message" as const,
-      owner_id: options.ownerId,
-      namespace: options.namespace,
-      session_id: `icm-${digest(item.topic)}`,
-      topics,
-    }));
-  });
+        keywords: item.keywords, originalCreatedAt: item.createdAt, part: part + 1, parts, content: chunk,
+      }, secrets, options.guardrails);
+      return {
+        id: `icm-${digest(JSON.stringify([options.ownerId, options.namespace, item.kind, item.id, part, chunk]))}`,
+        text: JSON.stringify(envelope),
+        memory_type: "message" as const,
+        owner_id: options.ownerId,
+        namespace: options.namespace,
+        ...icmMetadata(envelope),
+      };
+    });
+  }
   return {
     inputPath, sourceFiles: [inputPath],
     conversations: new Set(parsed.items.map(item => item.topic)).size,
-    records: planned,
+    records: planned.records,
+    recordCount: planned.recordCount,
     skipped: parsed.ignored + parsed.items.length - chosen.length,
   };
 }

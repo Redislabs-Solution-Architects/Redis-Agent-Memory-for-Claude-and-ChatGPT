@@ -3,12 +3,55 @@ import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { zipSync, strToU8 } from "fflate";
 import { enqueueImport, planChatGptImport, planClaudeImport } from "../src/claude-import.js";
+import { captureSpool } from "../src/capture-spool.js";
+import { ImportRecords } from "../src/import-records.js";
 
 const options = { ownerId: "test-owner", namespace: "test-project" };
+
+test("count-only plans enforce cumulative limits without constructing records", () => {
+  const unexpectedRecord = () => assert.fail("count-only planning constructed an envelope");
+  const counts = new ImportRecords(0);
+  for (let index = 0; index < 50_000; index++) counts.add("x", 0, unexpectedRecord);
+  assert.equal(counts.recordCount, 50_000);
+  assert.throws(() => counts.add("x", 0, unexpectedRecord), /record safety limit/);
+
+  const bytes = new ImportRecords(0);
+  for (let index = 0; index < 4096; index++) bytes.add("x", 8191, unexpectedRecord);
+  assert.throws(() => bytes.add("x", 0, unexpectedRecord), /Expanded import/);
+});
+
+test("the serialized byte limit includes JSON escaping and routing fields", () => {
+  const plan = new ImportRecords();
+  const record = { id: "id", memory_type: "message" as const, owner_id: "owner", namespace: "project",
+    session_id: "session", topics: ["memory"], text: "\u0000".repeat(6000) };
+  const capacity = Math.floor(32 * 1024 * 1024 / Buffer.byteLength(JSON.stringify(record)));
+  for (let index = 0; index < capacity; index++) plan.add(record.text, 0, () => record);
+  assert.throws(() => plan.add(record.text, 0, () => record), /Serialized import/);
+  assert.equal(plan.records.length, capacity);
+});
+
+test("both conversation planners count chunks independently of preview size", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "ram-preview-count-"));
+  const input = join(directory, "conversations.json");
+  try {
+    const message = { id: "m1", text: "a ".repeat(3001), role: "user" };
+    const conversation = { id: "c1", title: "Notes", messages: [message], mapping: { first: { message } } };
+    for (const planner of [planClaudeImport, planChatGptImport]) {
+      await writeFile(input, JSON.stringify([conversation]));
+      const full = await planner(input, options);
+      const preview = await planner(input, { ...options, previewLimit: 1 });
+      assert.equal(preview.recordCount, 2);
+      assert.deepEqual(preview.records, full.records.slice(0, 1));
+      assert.equal(JSON.parse(preview.records[0].text).parts, 2);
+      await writeFile(input, JSON.stringify([{ ...conversation, title: "é".repeat(4097) }]));
+      await assert.rejects(planner(input, { ...options, previewLimit: 0 }), /metadata exceeds/);
+    }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
 
 test("Claude conversation exports produce deterministic, filterable records", async () => {
   const directory = await mkdtemp(join(tmpdir(), "ram-claude-import-"));
@@ -92,8 +135,31 @@ test("ZIP and memory-text imports redact credentials and deduplicate queued reco
     const plan = await planClaudeImport(input, options);
     assert.equal(plan.records.length, 2);
     assert(!plan.records.some((record) => record.text.includes("sk-ant-secret-value")));
-    assert.equal((await enqueueImport(queue, plan.records)).enqueued, 2);
-    assert.deepEqual(await enqueueImport(queue, plan.records), { enqueued: 0, alreadyPending: 2 });
+    assert.equal((await enqueueImport(queue, "test-store", plan.records)).enqueued, 2);
+    assert.deepEqual(await enqueueImport(queue, "test-store", plan.records), { enqueued: 0, alreadyPending: 2 });
+    assert.deepEqual(await enqueueImport(queue, "other-store", plan.records), { enqueued: 2, alreadyPending: 0 });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("stored ZIP memories require matching stored and uncompressed lengths", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "ram-stored-export-"));
+  const input = join(directory, "export.zip");
+  try {
+    const memory = strToU8("Prefer TypeScript");
+    const archive = Buffer.from(zipSync({ "memories.txt": memory }, { level: 0 }));
+    await writeFile(input, archive);
+    const plan = await planChatGptImport(input, options);
+    assert.deepEqual(plan.records.map(record => JSON.parse(record.text).content), ["Prefer TypeScript"]);
+
+    // This single-entry fixture has a 22-byte end record and no archive comment.
+    const directoryOffset = archive.readUInt32LE(archive.length - 22 + 16);
+    for (const declaredLength of [memory.length - 1, memory.length + 1]) {
+      archive.writeUInt32LE(declaredLength, directoryOffset + 24);
+      await writeFile(input, archive);
+      await assert.rejects(planChatGptImport(input, options), /Stored ZIP member has inconsistent sizes/);
+    }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -104,26 +170,31 @@ test("CLI previews by default and preserves write attempts for retry", async () 
   const input = join(project, "memories.md");
   const cli = fileURLToPath(new URL("../src/capture-cli.js", import.meta.url));
   const environment: NodeJS.ProcessEnv = { ...process.env, AGENT_MEMORY_SHARED_SETTINGS_FILE: join(project, "missing-shared.json") };
+  const { queue } = await captureSpool(project, undefined, undefined);
   delete environment.AGENT_MEMORY_API_KEY;
   delete environment.AGENT_MEMORY_BASE_URL;
   delete environment.AGENT_MEMORY_STORE_ID;
   try {
     await writeFile(input, "- Use bounded exponential backoff\n");
-    const dryRun = spawnSync(process.execPath, [cli, "import-claude", "--input", input, "--project", project], {
+    const args = [cli, "import-claude", "--input", input, "--project", project, "--preview", "0"];
+    const dryRun = spawnSync(process.execPath, args, {
       encoding: "utf8", env: environment,
     });
     assert.equal(dryRun.status, 0, dryRun.stderr);
-    assert.equal(JSON.parse(dryRun.stdout).dryRun, true);
+    const summary = JSON.parse(dryRun.stdout);
+    assert.equal(summary.dryRun, true);
+    assert.equal(summary.records, 1);
+    assert.deepEqual(summary.preview, []);
     assert.equal((await readdir(project)).includes(".memory-capture"), false);
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const write = spawnSync(process.execPath, [cli, "import-claude", "--input", input, "--project", project, "--write"], {
+      const write = spawnSync(process.execPath, [...args, "--write"], {
         encoding: "utf8", env: environment,
       });
       assert.equal(write.status, 1);
       assert.match(write.stderr, /credentials are not configured/);
     }
-    const queued = (await readdir(join(project, ".memory-capture", "queue"))).filter((name) => name.endsWith(".json"));
+    const queued = (await readdir(queue)).filter((name) => name.endsWith(".json"));
     assert.equal(queued.length, 1);
 
     const flush = spawnSync(process.execPath, [cli, "flush", "--project", project], {
@@ -132,6 +203,7 @@ test("CLI previews by default and preserves write attempts for retry", async () 
     assert.equal(flush.status, 1);
     assert.doesNotMatch(flush.stderr, /\.memory-capture\.json/);
   } finally {
+    await rm(dirname(dirname(queue)), { recursive: true, force: true });
     await rm(project, { recursive: true, force: true });
   }
 });
@@ -168,7 +240,7 @@ test("imports and queueing share the configured category and context policy", as
     assert.equal(envelope.conversationTitle, undefined);
     assert.equal(envelope.sourceFile, undefined);
     const queue = join(directory, "queue");
-    await enqueueImport(queue, plan.records, [], guardrails);
+    await enqueueImport(queue, "test-store", plan.records, [], guardrails);
     const { readdir } = await import("node:fs/promises");
     const [queued] = (await readdir(queue)).filter(name => name.endsWith(".json"));
     assert((await readFile(join(queue, queued), "utf8")).includes("person@example.com"));

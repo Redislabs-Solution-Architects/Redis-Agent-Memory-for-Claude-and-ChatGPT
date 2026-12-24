@@ -1,6 +1,7 @@
+import { isAllowedMemoryEndpoint } from "./endpoint.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, unlink, writeFile, open } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, unlink, writeFile, open } from "./spool-fs.js";
 import { dirname, join } from "node:path";
 import { redactSensitiveText, sanitizeMemory, sanitizeCapturedText, guardrailsSchema, roleAllowed, type Guardrails } from "./privacy.js";
 import { defaultOwnerId } from "./identity.js";
@@ -8,6 +9,7 @@ import { projectIdentity } from "./project-identity.js";
 export { projectNamespace } from "./project-identity.js";
 import * as z from "zod/v4";
 import { featuresSchema } from "./features.js";
+import { icmMetadata } from "./icm-import.js";
 import { observation, observationAllowed, observationConfigSchema, type HookInput, type ObservationConfig } from "./hook-observations.js";
 import { deliverSession, sessionRequest, SessionCaptureError, type SessionCapture, type SessionCaptureTransport } from "./session-capture.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -45,11 +47,12 @@ export type CapturedMemory = {
   session_id: string;
   topics: string[];
 };
-export type QueueEntry = { version: 1; memories: CapturedMemory[] }
-  | { version: 2; memories: CapturedMemory[]; session?: SessionCapture; compatibility: boolean; checkpoint?: CheckpointPlan };
+export type QueueEntry = { memories: CapturedMemory[]; observationPolicy?: string } & (
+  { version: 1 } | { version: 2; session?: SessionCapture; compatibility: boolean; checkpoint?: CheckpointPlan });
+export type StoredQueueEntry = QueueEntry & { destinationId?: string | null };
 export type DeliveryOptions = Pick<CaptureConfig, "enabled" | "sessionCapture" | "sessionObservations" | "compatibilityCapture"> & { retryUncertain?: boolean; automaticCheckpoints?: boolean };
 export interface CaptureTransport {
-  destinationId?: string;
+  destinationId: string;
   session?: SessionCaptureTransport;
   checkpoints?: CheckpointStore;
   /** Writes compatibility records; the transport resolves each project label to its namespace. */
@@ -59,6 +62,24 @@ export interface CaptureTransport {
 
 export function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 32);
+}
+
+export function captureDestinationId(base: string | undefined, store: string | undefined): string | null {
+  if (!base || !store || !URL.canParse(base)) return null;
+  const endpoint = new URL(base);
+  if (!isAllowedMemoryEndpoint(endpoint)) return null;
+  // The SDK joins routes after stripping trailing slashes and omits fragments.
+  // Keep the routing path and query while preserving origin-only receipt keys.
+  const address = endpoint.origin + endpoint.pathname.replace(/\/+$/, "") + endpoint.search;
+  return digest(JSON.stringify([address, store]));
+}
+
+// A truncated excerpt or a chunk boundary can erase the key that governed a value.
+// Bind these opaque bytes to the rules applied while their source was still structured.
+function observationPolicy(guardrails: Guardrails = {}): string {
+  const { redact, sensitiveFields, omitFields, customPatterns } = guardrailsSchema.parse(guardrails);
+  return digest(JSON.stringify([redact, [...new Set(sensitiveFields.map(field => field.toLowerCase()))].sort(),
+    [...new Set(omitFields)].sort(), customPatterns]));
 }
 
 export function scope(config: CaptureConfig, root: string, source: string, input: HookInput) {
@@ -116,9 +137,10 @@ export function makeEntry(
     memory_type: "message", owner_id: resolved.owner, namespace: resolved.namespace,
     session_id: resolved.session, topics: [observed ? "auto-observation" : "auto-capture", source, role.toLowerCase(), input.hook_event_name],
   }));
-  if (!config.sessionCapture && config.compatibilityCapture) return { version: 1, memories };
+  const replay = observed ? { observationPolicy: observationPolicy(config.guardrails) } : {};
+  if (!config.sessionCapture && config.compatibilityCapture) return { version: 1, memories, ...replay };
   if (!config.sessionCapture && !config.compatibilityCapture) return null;
-  return { version: 2, memories, compatibility: config.compatibilityCapture,
+  return { version: 2, memories, ...replay, compatibility: config.compatibilityCapture,
     ...(input.hook_event_name === "Stop" && config.automaticCheckpoints ? { checkpoint: checkpointPlan(config, root, source, input, secrets) } : {}),
     session: { createdAt: timestamp, eventGroup: digest(eventIdentity), observations: config.sessionObservations } };
 }
@@ -140,8 +162,16 @@ function capturedRoleAllowed(text: string, guardrails: Guardrails, policy?: Obse
   catch { return guardrails.capturePrompts !== false && guardrails.captureResponses !== false; }
 }
 
-export async function enqueue(directory: string, entry: QueueEntry, secrets: string[] = [], guardrails: Guardrails = {}): Promise<string> {
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+function sanitizeQueuedMemory(memory: CapturedMemory, secrets: string[], guardrails: Guardrails, policyMatches: boolean): CapturedMemory {
+  if (memory.topics[0] === "icm-import") {
+    const envelope = sanitizeMemory(JSON.parse(memory.text), secrets, guardrails);
+    return { ...memory, text: JSON.stringify(envelope), ...icmMetadata(envelope) };
+  }
+  return { ...memory, text: sanitizeCapturedText(memory.text, secrets, guardrails, { policyMatches, topics: memory.topics }) };
+}
+
+export async function enqueue(directory: string, destinationId: string | null, entry: QueueEntry, secrets: string[] = [], guardrails: Guardrails = {}): Promise<string> {
+  await mkdir(directory);
   // Serialize only local enqueue commits, never network delivery. A durable
   // monotonic sequence orders same-millisecond and concurrent hook writes.
   const lockPath = join(directory, ".enqueue-lock");
@@ -179,7 +209,11 @@ export async function enqueue(directory: string, entry: QueueEntry, secrets: str
     const filename = `${String(sequence).padStart(20, "0")}-${randomUUID()}.json`;
     const temporary = join(directory, `${filename}.tmp`);
     final = join(directory, filename);
-    await writeFile(temporary, JSON.stringify({ ...entry, memories: entry.memories.filter(memory => capturedRoleAllowed(memory.text, guardrails)).map(memory => ({ ...memory, text: sanitizeCapturedText(memory.text, secrets, guardrails) })) }), { mode: 0o600, flag: "wx" });
+    const currentPolicy = observationPolicy(guardrails);
+    const policyMatches = entry.observationPolicy === currentPolicy;
+    const memories = entry.memories.filter(memory => capturedRoleAllowed(memory.text, guardrails)).map(memory => sanitizeQueuedMemory(memory, secrets, guardrails, policyMatches));
+    const replay = memories.some(memory => memory.topics[0] === "auto-observation") ? { observationPolicy: currentPolicy } : {};
+    await writeFile(temporary, JSON.stringify({ ...entry, destinationId, ...replay, memories }), { mode: 0o600, flag: "wx" });
     await rename(temporary, final);
   } finally { await lock.close(); await unlink(lockPath); }
   await recordBatch(directory, "capture", entry.memories.filter(memory => capturedRoleAllowed(memory.text, guardrails)));
@@ -193,8 +227,8 @@ export async function pendingCount(directory: string): Promise<number> {
   })).filter(file => file.endsWith(".json")).length;
 }
 
-export async function flush(directory: string, transport: CaptureTransport, secrets: string[] = [], guardrails: Guardrails = {}, policy?: ObservationConfig, options?: DeliveryOptions): Promise<{ sent: number; pending: number; busy?: boolean; sessionSent?: number; sessionReconciled?: number; checkpointSaved?: number; checkpointPending?: number }> {
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+export async function flush(directory: string, transport: CaptureTransport, secrets: string[] = [], guardrails: Guardrails = {}, policy?: ObservationConfig, options?: DeliveryOptions): Promise<{ sent: number; pending: number; held?: number; busy?: boolean; sessionSent?: number; sessionReconciled?: number; checkpointSaved?: number; checkpointPending?: number }> {
+  await mkdir(directory);
   const lockPath = join(directory, ".flush-lock");
   let lock;
   try {
@@ -215,6 +249,7 @@ export async function flush(directory: string, transport: CaptureTransport, secr
     return { sent: 0, pending: await pendingCount(directory), busy: true };
   }
   let sent = 0;
+  let held = 0;
   let sessionSent = 0;
   let sessionReconciled = 0;
   let sessionWork = false;
@@ -222,29 +257,35 @@ export async function flush(directory: string, transport: CaptureTransport, secr
     const receipts = join(directory, ".receipts");
     const checkpointQueue = join(directory, ".checkpoints");
     const deferCheckpoint = async (entry: QueueEntry) => {
-      if (entry.version === 2 && entry.checkpoint && options?.automaticCheckpoints !== false && options?.sessionCapture !== false && options?.enabled !== false) await queueCheckpoint(checkpointQueue, entry.checkpoint);
+      if (entry.version === 2 && entry.checkpoint && options?.automaticCheckpoints !== false && options?.sessionCapture !== false && options?.enabled !== false) await queueCheckpoint(checkpointQueue, transport.destinationId, entry.checkpoint);
     };
-    await mkdir(receipts, { recursive: true, mode: 0o700 });
+    await mkdir(receipts);
+    const currentPolicy = observationPolicy(guardrails);
     for (const name of (await readdir(directory)).filter(file => file.endsWith(".json")).sort()) {
       const path = join(directory, name);
-      const entry = JSON.parse(await readFile(path, "utf8")) as QueueEntry;
+      const entry = JSON.parse(await readFile(path, "utf8")) as StoredQueueEntry;
+      if (!transport.destinationId || entry.destinationId !== transport.destinationId) {
+        held++;
+        continue;
+      }
       if (![1, 2].includes(entry.version) || !Array.isArray(entry.memories)) throw new Error("Invalid capture queue entry");
       if (entry.version === 2 && (typeof entry.compatibility !== "boolean" || entry.session && (
         typeof entry.session.observations !== "boolean" || !/^[a-f0-9]{32}$/.test(entry.session.eventGroup)
         || typeof entry.session.createdAt !== "string" || Number.isNaN(Date.parse(entry.session.createdAt))
       ))) throw new Error("Invalid capture queue delivery plan; retained for recovery");
       if (options?.enabled === false && (entry.version === 2 || entry.memories.some(memory => ["auto-capture", "auto-observation"].includes(memory.topics[0])))) continue;
+      const policyMatches = entry.observationPolicy === currentPolicy;
       if (entry.version === 2 && entry.session && options?.sessionCapture !== false) {
         for (const memory of entry.memories.filter(memory => capturedRoleAllowed(memory.text, guardrails, policy))) {
           const request = sessionRequest(memory, { ...entry.session,
             observations: entry.session.observations && options?.sessionObservations !== false },
-            Number(name.split("-")[0]), secrets, guardrails);
+            Number(name.split("-")[0]), secrets, guardrails, policyMatches);
           if (!request) continue;
           sessionWork = true;
           if (!transport.session) throw new Error("Session transport unavailable; retained in queue without long-term-only fallback");
           try {
             const namespaceId = await transport.session.namespaces.ensure(memory.owner_id, memory.namespace);
-            const outcome = await deliverSession(receipts, transport.destinationId ?? "default", { ...request, namespaceId }, transport.session, options?.retryUncertain);
+            const outcome = await deliverSession(receipts, transport.destinationId, { ...request, namespaceId }, transport.session, options?.retryUncertain);
             if (outcome === "sent") sessionSent++;
             if (outcome === "reconciled") sessionReconciled++;
             if (outcome !== "skipped") await recordBatch(directory, "session-delivery", [memory]);
@@ -259,11 +300,11 @@ export async function flush(directory: string, transport: CaptureTransport, secr
         const candidates = entry.memories.slice(start, start + 100).filter(memory => capturedRoleAllowed(memory.text, guardrails, policy));
         const batch: CapturedMemory[] = [];
         for (const memory of candidates) {
-          const acknowledged = await readFile(join(receipts, digest(transport.destinationId ? JSON.stringify([transport.destinationId, memory.id]) : memory.id)), "utf8").catch((error: NodeJS.ErrnoException) => {
+          const acknowledged = await readFile(join(receipts, digest(JSON.stringify([transport.destinationId, memory.id]))), "utf8").catch((error: NodeJS.ErrnoException) => {
             if (error.code === "ENOENT") return "";
             throw error;
           });
-          if (!acknowledged) batch.push({ ...memory, text: sanitizeCapturedText(memory.text, secrets, guardrails) });
+          if (!acknowledged) batch.push(sanitizeQueuedMemory(memory, secrets, guardrails, policyMatches));
         }
         if (!batch.length) continue;
         const response = await transport.create(batch);
@@ -271,7 +312,7 @@ export async function flush(directory: string, transport: CaptureTransport, secr
         // A lost response still replays the same ID to the service's idempotent create.
         const accepted = batch.filter(memory => response.created.includes(memory.id));
         for (const memory of accepted) {
-          const receipt = join(receipts, digest(transport.destinationId ? JSON.stringify([transport.destinationId, memory.id]) : memory.id));
+          const receipt = join(receipts, digest(JSON.stringify([transport.destinationId, memory.id])));
           const temporary = `${receipt}.${randomUUID()}.tmp`;
           await writeFile(temporary, "acknowledged", { mode: 0o600, flag: "wx" });
           await rename(temporary, receipt);
@@ -288,12 +329,12 @@ export async function flush(directory: string, transport: CaptureTransport, secr
     let checkpoints: {checkpointSaved: number; checkpointPending: number} | undefined;
     const checkpointJobs = await pendingCheckpoints(checkpointQueue);
     if (checkpointJobs.length && options?.enabled !== false && options?.sessionCapture !== false && options?.automaticCheckpoints !== false) {
-      checkpoints = transport.checkpoints ? await drainCheckpoints(checkpointQueue, transport.checkpoints, guardrails, secrets, async (plan, state) => {
+      checkpoints = transport.checkpoints ? await drainCheckpoints(checkpointQueue, transport.destinationId, transport.checkpoints, guardrails, secrets, async (plan, state) => {
         await recordDiagnostic(join(dirname(directory), "diagnostics"), {owner: plan.ownerId, namespace: plan.namespace, source: plan.source},
           state === "saved" ? "checkpoint" : state === "failed" ? "checkpoint-failure" : "checkpoint-skipped", {count: state === "saved" ? 1 : 0});
       }) : {checkpointSaved: 0, checkpointPending: checkpointJobs.length};
     }
-    return { sent, pending: await pendingCount(directory), ...(sessionWork ? { sessionSent, sessionReconciled } : {}), ...checkpoints };
+    return { sent, pending: await pendingCount(directory), ...(held ? { held } : {}), ...(sessionWork ? { sessionSent, sessionReconciled } : {}), ...checkpoints };
   } finally {
     await lock.close();
     await unlink(lockPath);
