@@ -13,6 +13,7 @@
 //   <prefix>graph:{<scope>}:ontology       string JSON ontology
 // Invalidated links stay as history in their hash; only the active sets change.
 import { createHash } from "node:crypto";
+import { redactSensitiveText } from "./privacy.js";
 
 export const relations = ["part_of", "depends_on", "related_to", "contradicts", "refines", "alternative_to", "caused_by", "instance_of", "superseded_by"] as const;
 export type Relation = typeof relations[number];
@@ -47,6 +48,8 @@ export const maxLinksPerConcept = 8;
 export const maxContextChars = 2000;
 const maxNeighborhood = 50;
 const maxScan = 2000;
+
+function allowSourceMemoryId(id: string): boolean { return redactSensitiveText(id) === id; }
 
 function digest(value: string): string { return createHash("sha256").update(value).digest("hex").slice(0, 24); }
 export function conceptId(name: string): string { return digest(name.trim().toLowerCase()); }
@@ -117,33 +120,37 @@ export class ConceptGraph {
     throw new Error(`The ontology does not allow ${from ?? "(untyped)"} -${relation}-> ${to ?? "(untyped)"}`);
   }
 
-  async getConcept(scope: string, name: string): Promise<Concept | null> {
+  async getConcept(scope: string, name: string, allowId = allowSourceMemoryId): Promise<Concept | null> {
     const id = await this.redis.sendCommand(["HGET", `${this.base(scope)}names`, name.trim().toLowerCase()]);
-    return typeof id === "string" ? this.conceptById(scope, id) : null;
+    return typeof id === "string" ? this.conceptById(scope, id, allowId) : null;
   }
 
-  private async conceptById(scope: string, id: string): Promise<Concept | null> {
+  private async conceptById(scope: string, id: string, allowId?: (id: string) => boolean): Promise<Concept | null> {
     const fields = await this.redis.sendCommand(["HGETALL", this.conceptKey(scope, id)]);
     const record = Array.isArray(fields) ? Object.fromEntries(Array.from({ length: fields.length / 2 }, (_, i) => [String(fields[2 * i]), String(fields[2 * i + 1])]))
       : fields && typeof fields === "object" ? fields as Record<string, string> : {};
     if (!record.name) return null;
+    const sourceMemoryIds: string[] = JSON.parse(record.sourceMemoryIds ?? "[]");
     return { id, name: record.name, definition: record.definition ?? "", labels: JSON.parse(record.labels ?? "[]"), confidence: Number(record.confidence ?? 0.5),
-      revision: Number(record.revision ?? 1), createdAt: record.createdAt, updatedAt: record.updatedAt, sourceMemoryIds: JSON.parse(record.sourceMemoryIds ?? "[]") };
+      revision: Number(record.revision ?? 1), createdAt: record.createdAt, updatedAt: record.updatedAt,
+      sourceMemoryIds: allowId ? sourceMemoryIds.filter(allowId) : sourceMemoryIds };
   }
 
   /** Create a concept or refine an existing one (same name, case ignored); the revision counts refinements. */
-  async upsertConcept(scope: string, input: { name: string; definition: string; labels?: string[]; confidence?: number; sourceMemoryIds?: string[] }): Promise<Concept> {
+  async upsertConcept(scope: string, input: { name: string; definition: string; labels?: string[]; confidence?: number; sourceMemoryIds?: string[] }, allowId = allowSourceMemoryId): Promise<Concept> {
     const name = input.name.trim();
     if (!name) throw new Error("A concept needs a name");
+    const sourceMemoryIds = [...(input.sourceMemoryIds ?? [])];
+    if (sourceMemoryIds.some(id => !allowId(id))) throw new Error("Source memory IDs must be safe to store verbatim under the project guardrails");
     const labels = [...new Set(input.labels ?? [])];
     this.checkConcept(await this.ontology(scope), name, labels);
     const id = conceptId(name);
-    const existing = await this.conceptById(scope, id);
+    const existing = await this.conceptById(scope, id, allowId);
     const stamp = this.now().toISOString();
     const concept: Concept = {
       id, name, definition: input.definition, labels, confidence: input.confidence ?? existing?.confidence ?? 0.5,
       revision: (existing?.revision ?? 0) + 1, createdAt: existing?.createdAt ?? stamp, updatedAt: stamp,
-      sourceMemoryIds: [...new Set([...(existing?.sourceMemoryIds ?? []), ...(input.sourceMemoryIds ?? [])])].slice(-50),
+      sourceMemoryIds: [...new Set([...(existing?.sourceMemoryIds ?? []), ...sourceMemoryIds])].slice(-50),
     };
     await this.redis.sendCommand(["HSET", this.conceptKey(scope, id), "name", concept.name, "nameWords", words(concept.name).join(" "), "definition", concept.definition,
       "labels", JSON.stringify(concept.labels), "confidence", String(concept.confidence), "revision", String(concept.revision),
@@ -153,7 +160,7 @@ export class ConceptGraph {
   }
 
   /** Assert `from -relation-> to`, or with `invalidate` end it while keeping its history. */
-  async link(scope: string, input: { from: string; relation: Relation; to: string; weight?: number; provenance?: string; invalidate?: boolean }) {
+  async link(scope: string, input: { from: string; relation: Relation; to: string; weight?: number; provenance?: string; invalidate?: boolean }, redact: (value: string) => string = redactSensitiveText) {
     if (!relations.includes(input.relation)) throw new Error(`Unknown relation '${input.relation}'`);
     const [source, target] = await Promise.all([this.getConcept(scope, input.from), this.getConcept(scope, input.to)]);
     if (!source || !target) throw new Error(`Unknown concept: ${!source ? input.from : input.to}`);
@@ -164,7 +171,7 @@ export class ConceptGraph {
       `${base}link:${source.id}|${input.relation}|${target.id}`, `${base}out:${source.id}`, `${base}in:${target.id}`,
       this.conceptKey(scope, source.id), this.conceptKey(scope, target.id),
       input.invalidate ? "invalidate" : "assert", `${input.relation}|${target.id}`, `${input.relation}|${source.id}`,
-      this.now().toISOString(), String(input.weight ?? 1), input.provenance ?? "user"]);
+      this.now().toISOString(), String(input.weight ?? 1), redact(input.provenance ?? "user")]);
     if (Number(changed) === 0) throw new Error("A concept was removed while linking");
     return { from: source.name, relation: input.relation, to: target.name, active: !input.invalidate, changed: Number(changed) === 1 };
   }
@@ -180,8 +187,8 @@ export class ConceptGraph {
   }
 
   /** The concept, its neighbours up to `depth` hops (1 or 2), and the active links between them, bounded. */
-  async neighbors(scope: string, name: string, depth: 1 | 2 = 1, relation?: Relation) {
-    const start = await this.getConcept(scope, name);
+  async neighbors(scope: string, name: string, depth: 1 | 2 = 1, relation?: Relation, allowId = allowSourceMemoryId) {
+    const start = await this.getConcept(scope, name, allowId);
     if (!start) return null;
     const concepts = new Map<string, Concept>([[start.id, start]]);
     const links: Array<{ from: string; relation: Relation; to: string }> = [];
@@ -193,7 +200,7 @@ export class ConceptGraph {
           if (relation && edge.relation !== relation) continue;
           if (!concepts.has(edge.other)) {
             if (concepts.size >= maxNeighborhood) continue;
-            const other = await this.conceptById(scope, edge.other);
+            const other = await this.conceptById(scope, edge.other, allowId);
             if (!other) continue;
             concepts.set(other.id, other);
             next.push(other.id);
@@ -211,7 +218,7 @@ export class ConceptGraph {
   }
 
   /** History of one concept's links, active and invalidated. */
-  async history(scope: string, name: string) {
+  async history(scope: string, name: string, redact: (value: string) => string = redactSensitiveText) {
     const concept = await this.getConcept(scope, name);
     if (!concept) return null;
     const base = this.base(scope);
@@ -227,7 +234,7 @@ export class ConceptGraph {
         const record = Array.isArray(fields) ? Object.fromEntries(Array.from({ length: fields.length / 2 }, (_, i) => [String(fields[2 * i]), String(fields[2 * i + 1])])) : fields as Record<string, string>;
         const [from, to] = await Promise.all([this.conceptById(scope, source), this.conceptById(scope, target)]);
         found.push({ source: from?.name ?? source, relation: relation as Relation, target: to?.name ?? target, weight: Number(record.weight ?? 1),
-          provenance: record.provenance, createdAt: record.createdAt, ...(record.invalidatedAt ? { invalidatedAt: record.invalidatedAt } : {}) });
+          provenance: record.provenance === undefined ? undefined : redact(record.provenance), createdAt: record.createdAt, ...(record.invalidatedAt ? { invalidatedAt: record.invalidatedAt } : {}) });
       }
     } while (cursor !== "0" && found.length < 200);
     return found.sort((left, right) => (left.createdAt ?? "").localeCompare(right.createdAt ?? ""));
@@ -252,7 +259,7 @@ export class ConceptGraph {
   }
 
   /** Concepts matching a query: the Query Engine when the database has it, else a bounded word match. */
-  async search(scope: string, query: string, limit = 5): Promise<Concept[]> {
+  async search(scope: string, query: string, limit = 5, allowId = allowSourceMemoryId): Promise<Concept[]> {
     const terms = [...new Set(words(query))].slice(0, 12);
     if (!terms.length) return [];
     if (await this.ensureIndex()) {
@@ -264,7 +271,7 @@ export class ConceptGraph {
         const keys = Array.isArray(reply) ? reply.slice(1).map(String)
           : Array.isArray(results) ? results.map(item => String((item as { id?: unknown }).id ?? "")) : [];
         const marker = `${this.base(scope)}concept:`;
-        const found = await Promise.all(keys.filter(key => key.startsWith(marker)).map(key => this.conceptById(scope, key.slice(marker.length))));
+        const found = await Promise.all(keys.filter(key => key.startsWith(marker)).map(key => this.conceptById(scope, key.slice(marker.length), allowId)));
         return found.filter((concept): concept is Concept => Boolean(concept));
       } catch { /* Fall back to the word match below. */ }
     }
@@ -278,7 +285,8 @@ export class ConceptGraph {
       const score = terms.reduce((total, term) => total + (nameWords.has(term) ? 3 : 0) + (bodyWords.has(term) ? 1 : 0), 0);
       if (score) scored.push({ concept, score });
     }
-    return scored.sort((left, right) => right.score - left.score || left.concept.name.localeCompare(right.concept.name)).slice(0, limit).map(entry => entry.concept);
+    return scored.sort((left, right) => right.score - left.score || left.concept.name.localeCompare(right.concept.name))
+      .slice(0, limit).map(({ concept }) => ({ ...concept, sourceMemoryIds: concept.sourceMemoryIds.filter(allowId) }));
   }
 
   /** Concepts a recall query is about, each with its first relations, within a character cap. */
