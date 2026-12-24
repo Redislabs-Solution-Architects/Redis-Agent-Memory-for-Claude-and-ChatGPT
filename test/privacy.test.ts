@@ -21,6 +21,21 @@ test("nested metadata strips sensitive values, including escaped and non-string 
   assert.deepEqual(safe, { nested: [{ password: "[REDACTED]", email: "[REDACTED]", ssn: "[REDACTED]" }], notes: "[REDACTED]" });
 });
 
+test("email redaction preserves punctuation and resumes after incomplete addresses", () => {
+  assert.equal(
+    redactSensitiveText("build-tool@localhost (First.Last+tag@sub.example.org), draft@owner@example.net."),
+    "build-tool@localhost ([REDACTED]), draft@[REDACTED].",
+  );
+  assert.equal(redactSensitiveText("a@b.co-next@c.org"), "[REDACTED][REDACTED]");
+});
+
+test("URL redaction preserves the scheme and host around multi-colon credentials", () => {
+  assert.equal(
+    redactSensitiveText("git+ssh://user:first:second@host/path and redis://host:6379"),
+    "git+ssh://[REDACTED]@host/path and redis://host:6379",
+  );
+});
+
 test("category overrides preserve selected PII while retaining mandatory configured secrets", () => {
   const policy = { redact: { email: false, credentials: false } };
   assert.equal(redactSensitiveText("person@example.com", [], policy), "person@example.com");

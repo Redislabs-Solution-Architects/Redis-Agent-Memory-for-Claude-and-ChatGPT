@@ -77,11 +77,17 @@ export function redactSensitiveText(value: string, secrets: string[] = [], guard
     .replace(/-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z]+ )*PRIVATE KEY-----/g, "[REDACTED]")
     .replace(/ph[cpsx]_[A-Za-z0-9_=-]+|mem1_[A-Za-z0-9_=-]+|(?<![A-Za-z0-9])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{20,}/g, "[REDACTED]")
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
-    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+:[^\s/@]+@/gi, "$1[REDACTED]@");
+    // Check the scheme backwards from :// and split userinfo at its first eligible colon.
+    .replace(/(?<=\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@][^:\s/@]*:[^\s/@]+@/gi, "[REDACTED]@");
   const enabled = enabledLabels(policy);
   if (enabled) result = result.replace(new RegExp(
     "\\b(?:" + enabled + ")[\"']?\\s*(?::|=|\\bis\\b)\\s*(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|[^\\r\\n]+)", "gi"), "[REDACTED]");
-  if (policy.redact.email) result = result.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[REDACTED]");
+  if (policy.redact.email && result.includes("@")) {
+    // Consume the whole local part even if the domain fails. Every start inside
+    // that run would reach the same @ and retry the same domain.
+    result = result.replace(/\b[A-Z0-9._%+-]+(?:@[A-Z0-9.-]+\.[A-Z]{2,}\b)?/gi,
+      candidate => candidate.includes("@") ? "[REDACTED]" : candidate);
+  }
   if (policy.redact.governmentIds) result = result.replace(/\b\d{3}-\d{2}-\d{4}\b/g, "[REDACTED]");
   if (policy.redact.phone) result = result.replace(/(?<!\w)(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)|\d{3})[ .-]\d{3}[ .-]\d{4}(?!\w)/g, "[REDACTED]");
   if (policy.redact.financial) result = result.replace(/\b(?:\d[ -]?){12,18}\d\b/g, "[REDACTED]");
