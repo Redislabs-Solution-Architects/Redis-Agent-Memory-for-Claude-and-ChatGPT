@@ -364,12 +364,14 @@ async function main() {
       }
       return;
     }
+    const write = process.argv.includes("--write");
     const importOptions = {
       ownerId,
       namespace,
       after: dateOption("--after"),
       before: dateOption("--before"),
       limit,
+      previewLimit: write ? undefined : preview,
       guardrails, secrets: [process.env.AGENT_MEMORY_API_KEY ?? ""],
     };
     const plan = provider === "icm"
@@ -380,13 +382,13 @@ async function main() {
       inputPath: plan.inputPath,
       sourceFiles: plan.sourceFiles,
       conversations: plan.conversations,
-      records: plan.records.length,
+      records: plan.recordCount,
       skipped: plan.skipped,
       ownerId,
       namespace,
       preview: plan.records.slice(0, preview).map((record) => JSON.parse(record.text)),
     };
-    if (!process.argv.includes("--write")) {
+    if (!write) {
       output({ dryRun: true, ...summary });
       return;
     }

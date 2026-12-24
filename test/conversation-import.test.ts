@@ -7,8 +7,50 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { zipSync, strToU8 } from "fflate";
 import { enqueueImport, planChatGptImport, planClaudeImport } from "../src/claude-import.js";
+import { ImportRecords } from "../src/import-records.js";
 
 const options = { ownerId: "test-owner", namespace: "test-project" };
+
+test("count-only plans enforce cumulative limits without constructing records", () => {
+  const unexpectedRecord = () => assert.fail("count-only planning constructed an envelope");
+  const counts = new ImportRecords(0);
+  for (let index = 0; index < 50_000; index++) counts.add("x", 0, unexpectedRecord);
+  assert.equal(counts.recordCount, 50_000);
+  assert.throws(() => counts.add("x", 0, unexpectedRecord), /record safety limit/);
+
+  const bytes = new ImportRecords(0);
+  for (let index = 0; index < 4096; index++) bytes.add("x", 8191, unexpectedRecord);
+  assert.throws(() => bytes.add("x", 0, unexpectedRecord), /Expanded import/);
+});
+
+test("the serialized byte limit includes JSON escaping and routing fields", () => {
+  const plan = new ImportRecords();
+  const record = { id: "id", memory_type: "message" as const, owner_id: "owner", namespace: "project",
+    session_id: "session", topics: ["memory"], text: "\u0000".repeat(6000) };
+  const capacity = Math.floor(32 * 1024 * 1024 / Buffer.byteLength(JSON.stringify(record)));
+  for (let index = 0; index < capacity; index++) plan.add(record.text, 0, () => record);
+  assert.throws(() => plan.add(record.text, 0, () => record), /Serialized import/);
+  assert.equal(plan.records.length, capacity);
+});
+
+test("both conversation planners count chunks independently of preview size", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "ram-preview-count-"));
+  const input = join(directory, "conversations.json");
+  try {
+    const message = { id: "m1", text: "a ".repeat(3001), role: "user" };
+    const conversation = { id: "c1", title: "Notes", messages: [message], mapping: { first: { message } } };
+    for (const planner of [planClaudeImport, planChatGptImport]) {
+      await writeFile(input, JSON.stringify([conversation]));
+      const full = await planner(input, options);
+      const preview = await planner(input, { ...options, previewLimit: 1 });
+      assert.equal(preview.recordCount, 2);
+      assert.deepEqual(preview.records, full.records.slice(0, 1));
+      assert.equal(JSON.parse(preview.records[0].text).parts, 2);
+      await writeFile(input, JSON.stringify([{ ...conversation, title: "é".repeat(4097) }]));
+      await assert.rejects(planner(input, { ...options, previewLimit: 0 }), /metadata exceeds/);
+    }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
 
 test("Claude conversation exports produce deterministic, filterable records", async () => {
   const directory = await mkdtemp(join(tmpdir(), "ram-claude-import-"));
@@ -109,15 +151,19 @@ test("CLI previews by default and preserves write attempts for retry", async () 
   delete environment.AGENT_MEMORY_STORE_ID;
   try {
     await writeFile(input, "- Use bounded exponential backoff\n");
-    const dryRun = spawnSync(process.execPath, [cli, "import-claude", "--input", input, "--project", project], {
+    const args = [cli, "import-claude", "--input", input, "--project", project, "--preview", "0"];
+    const dryRun = spawnSync(process.execPath, args, {
       encoding: "utf8", env: environment,
     });
     assert.equal(dryRun.status, 0, dryRun.stderr);
-    assert.equal(JSON.parse(dryRun.stdout).dryRun, true);
+    const summary = JSON.parse(dryRun.stdout);
+    assert.equal(summary.dryRun, true);
+    assert.equal(summary.records, 1);
+    assert.deepEqual(summary.preview, []);
     assert.equal((await readdir(project)).includes(".memory-capture"), false);
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const write = spawnSync(process.execPath, [cli, "import-claude", "--input", input, "--project", project, "--write"], {
+      const write = spawnSync(process.execPath, [...args, "--write"], {
         encoding: "utf8", env: environment,
       });
       assert.equal(write.status, 1);

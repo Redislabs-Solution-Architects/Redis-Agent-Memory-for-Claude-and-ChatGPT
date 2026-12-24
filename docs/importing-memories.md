@@ -108,6 +108,8 @@ Imports create long-term `message` records, not ordered session events or checkp
 ## Safety and retries
 
 - Input files are limited to 250 MiB. Recognized ZIP members are limited to 100 MiB each and 500 MiB total uncompressed. ZIP parsing runs in memory; split larger exports before importing.
+- The import planner limits variable metadata (including scope, source IDs, titles, ICM topics and keywords) to 8 KiB per record. A plan can contain up to 50,000 chunks and 32 MiB of redacted content plus repeated metadata across all source files. Shorten oversized metadata or split the export to stay within these limits.
+- Previews count all selected chunks and retain only the requested sample. Serialized records have a separate 32 MiB total limit, applied to the sample during preview and to all records before queueing a write.
 - Configured credentials and recognized secret/PII patterns are redacted from content and envelope fields (including titles) before queueing. This is best effort; remove sensitive material from exports before importing and review the preview. Never import passwords or sensitive personal information.
 - Records use Redis Agent Memory's `message` memory type, include owner, namespace, session, and topic fields, and are written in batches of at most 100.
 - Record IDs are deterministic for the same scope, source filename, source identifiers, chunk position, and redacted text. Delivery retries reuse those IDs. Renaming a standalone input or changing its content/redaction can produce new IDs; this is not content-only deduplication across exports.

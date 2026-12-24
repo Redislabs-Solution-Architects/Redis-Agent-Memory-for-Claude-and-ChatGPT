@@ -4,6 +4,7 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { unzipSync } from "fflate";
 import { enqueue, type CapturedMemory, type QueueEntry } from "./capture.js";
+import { importMetadataBytes, ImportRecords } from "./import-records.js";
 
 const maximumInputBytes = 250 * 1024 * 1024;
 const maximumExtractedBytes = 500 * 1024 * 1024;
@@ -30,6 +31,7 @@ export type ClaudeImportOptions = {
   before?: Date;
   conversation?: string;
   limit?: number;
+  previewLimit?: number;
   secrets?: string[];
   guardrails?: Guardrails;
 };
@@ -38,6 +40,7 @@ export type ClaudeImportPlan = {
   inputPath: string;
   sourceFiles: string[];
   conversations: number;
+  recordCount: number;
   records: CapturedMemory[];
   skipped: number;
 };
@@ -98,8 +101,7 @@ function conversationArray(value: unknown): unknown[] {
   return Array.isArray(root?.conversations) ? root.conversations : [];
 }
 
-function parseConversations(value: unknown, sourceFile: string): ParsedItem[] {
-  const items: ParsedItem[] = [];
+function* parseConversations(value: unknown, sourceFile: string): Generator<ParsedItem> {
   for (const [conversationIndex, rawConversation] of conversationArray(value).entries()) {
     const conversation = object(rawConversation);
     if (!conversation) continue;
@@ -110,14 +112,15 @@ function parseConversations(value: unknown, sourceFile: string): ParsedItem[] {
         : undefined;
     if (!messages) continue;
     const title = string(conversation.name) ?? string(conversation.title) ?? `Conversation ${conversationIndex + 1}`;
-    const conversationId = string(conversation.uuid) ?? string(conversation.id)
-      ?? `conversation-${digest(`${sourceFile}:${title}:${conversationIndex}`)}`;
+    const sourceId = string(conversation.uuid) ?? string(conversation.id);
+    importMetadataBytes(sourceFile, title, sourceId ?? "");
+    const conversationId = sourceId ?? `conversation-${digest(`${sourceFile}:${title}:${conversationIndex}`)}`;
     for (const [messageIndex, rawMessage] of messages.entries()) {
       const message = object(rawMessage);
       if (!message) continue;
       const content = messageText(message);
       if (!content) continue;
-      items.push({
+      yield {
         sourceFile,
         conversationId,
         conversationTitle: title,
@@ -126,10 +129,9 @@ function parseConversations(value: unknown, sourceFile: string): ParsedItem[] {
         content,
         createdAt: timestamp(message.created_at ?? message.createdAt ?? message.timestamp),
         kind: "conversation",
-      });
+      };
     }
   }
-  return items;
 }
 
 function chatGptMessageText(message: JsonObject): string | undefined {
@@ -146,15 +148,15 @@ function chatGptMessageText(message: JsonObject): string | undefined {
   return parts.length ? parts.join("\n") : undefined;
 }
 
-function parseChatGptConversations(value: unknown, sourceFile: string): ParsedItem[] {
-  const items: ParsedItem[] = [];
+function* parseChatGptConversations(value: unknown, sourceFile: string): Generator<ParsedItem> {
   for (const [conversationIndex, rawConversation] of conversationArray(value).entries()) {
     const conversation = object(rawConversation);
     const mapping = object(conversation?.mapping);
     if (!conversation || !mapping) continue;
     const title = string(conversation.title) ?? `Conversation ${conversationIndex + 1}`;
-    const conversationId = string(conversation.id) ?? string(conversation.conversation_id)
-      ?? `conversation-${digest(`${sourceFile}:${title}:${conversationIndex}`)}`;
+    const sourceId = string(conversation.id) ?? string(conversation.conversation_id);
+    importMetadataBytes(sourceFile, title, sourceId ?? "");
+    const conversationId = sourceId ?? `conversation-${digest(`${sourceFile}:${title}:${conversationIndex}`)}`;
     const messages = Object.values(mapping).flatMap((rawNode, nodeIndex) => {
       const node = object(rawNode);
       const message = object(node?.message);
@@ -175,64 +177,61 @@ function parseChatGptConversations(value: unknown, sourceFile: string): ParsedIt
       }];
     });
     messages.sort((left, right) => (left.createdAt ?? "").localeCompare(right.createdAt ?? ""));
-    items.push(...messages);
+    yield* messages;
   }
-  return items;
 }
 
-function parseJsonMemories(value: unknown, sourceFile: string, provider: ImportProvider): ParsedItem[] {
+function* parseJsonMemories(value: unknown, sourceFile: string, provider: ImportProvider): Generator<ParsedItem> {
   const root = object(value);
   const memories = Array.isArray(root?.memories)
     ? root.memories
     : /memor/i.test(basename(sourceFile)) && Array.isArray(value)
       ? value
       : [];
-  return memories.flatMap((raw, index) => {
+  const conversationId = `memory-${digest(sourceFile)}`;
+  for (const [index, raw] of memories.entries()) {
     const memory = object(raw);
     const content = typeof raw === "string"
       ? string(raw)
       : memory && (string(memory.content) ?? string(memory.text) ?? string(memory.memory));
-    if (!content) return [];
-    return [{
+    if (!content) continue;
+    yield {
       sourceFile,
-      conversationId: `memory-${digest(sourceFile)}`,
+      conversationId,
       conversationTitle: `${provider === "claude" ? "Claude" : "ChatGPT"} memory`,
       messageId: (memory ? string(memory.uuid) ?? string(memory.id) : undefined) ?? `memory-${index + 1}`,
-      role: "SYSTEM" as const,
+      role: "SYSTEM",
       content,
       createdAt: memory && timestamp(memory.created_at ?? memory.createdAt ?? memory.date),
-      kind: "memory" as const,
-    }];
-  });
+      kind: "memory",
+    };
+  }
 }
 
-function parseTextMemories(text: string, sourceFile: string, provider: ImportProvider): ParsedItem[] {
+function* parseTextMemories(text: string, sourceFile: string, provider: ImportProvider): Generator<ParsedItem> {
   const fenced = [...text.matchAll(/```[^\n]*\n([\s\S]*?)```/g)].map((match) => match[1]);
   const source = fenced.length ? fenced.join("\n") : text;
   const lines = source.split(/\r?\n/);
-  const entries: Array<{ content: string; createdAt?: string }> = [];
+  const conversationId = `memory-${digest(sourceFile)}`;
+  let index = 0;
   for (const raw of lines) {
     const line = raw.trim();
     if (!line || line.startsWith("#") || line === "```") continue;
     const dated = line.match(/^(?:[-*]\s*)?\[([^\]]+)]\s*-\s*(.+)$/);
-    if (dated) {
-      entries.push({ content: dated[2].trim(), createdAt: timestamp(dated[1]) });
-      continue;
-    }
     const bullet = line.match(/^[-*]\s+(.+)$/);
-    if (bullet) entries.push({ content: bullet[1].trim() });
-    else entries.push({ content: line });
+    const content = (dated?.[2] ?? bullet?.[1] ?? line).trim();
+    if (!content) continue;
+    yield {
+      sourceFile,
+      conversationId,
+      conversationTitle: `${provider === "claude" ? "Claude" : "ChatGPT"} memory`,
+      messageId: `memory-${++index}`,
+      role: "SYSTEM",
+      content,
+      createdAt: dated ? timestamp(dated[1]) : undefined,
+      kind: "memory",
+    };
   }
-  return entries.filter((entry) => entry.content).map((entry, index) => ({
-    sourceFile,
-    conversationId: `memory-${digest(sourceFile)}`,
-    conversationTitle: `${provider === "claude" ? "Claude" : "ChatGPT"} memory`,
-    messageId: `memory-${index + 1}`,
-    role: "SYSTEM",
-    content: entry.content,
-    createdAt: entry.createdAt,
-    kind: "memory",
-  }));
 }
 
 function decode(bytes: Uint8Array): string {
@@ -287,36 +286,44 @@ function included(item: ParsedItem, options: ClaudeImportOptions): boolean {
   return true;
 }
 
-function records(items: ParsedItem[], options: ClaudeImportOptions, provider: ImportProvider): {
-  records: CapturedMemory[];
-  selected: number;
-} {
-  const selected = items.filter((item) => included(item, options) && roleAllowed(item.role, options.guardrails)).slice(0, options.limit);
-  return { selected: selected.length, records: selected.flatMap((item) => {
-    const content = redactSensitiveText(item.content, options.secrets ?? [], options.guardrails);
-    const chunks = content.match(/[\s\S]{1,6000}/g) ?? [];
-    const sessionId = `${provider}-${digest(item.conversationId)}`;
-    return chunks.map((chunk, part) => ({
-      id: `${provider}-${digest(JSON.stringify([options.ownerId, options.namespace, item.sourceFile, item.conversationId, item.messageId, part, chunk]))}`,
-      text: JSON.stringify(sanitizeMemory({
-        role: item.role,
-        source: `${provider}-import`,
-        sourceFile: item.sourceFile,
-        sourceConversationId: item.conversationId,
-        conversationTitle: item.conversationTitle,
-        sourceMessageId: item.messageId,
-        capturedAt: item.createdAt,
-        part: part + 1,
-        parts: chunks.length,
-        content: chunk,
-      }, options.secrets ?? [], options.guardrails)),
-      memory_type: "message" as const,
-      owner_id: options.ownerId,
-      namespace: options.namespace,
-      session_id: sessionId,
-      topics: [`${provider}-import`, item.kind, item.role.toLowerCase()],
-    }));
-  }) };
+function* documentItems(provider: ImportProvider, document: { name: string; text: string }): Generator<ParsedItem> {
+  importMetadataBytes(document.name);
+  if (extname(document.name).toLowerCase() !== ".json") {
+    yield* parseTextMemories(document.text, document.name, provider);
+    return;
+  }
+  const parsed: unknown = JSON.parse(document.text);
+  const conversations = provider === "chatgpt" ? parseChatGptConversations : parseConversations;
+  yield* conversations(parsed, document.name);
+  yield* parseJsonMemories(parsed, document.name, provider);
+}
+
+function addRecords(planned: ImportRecords, item: ParsedItem, options: ClaudeImportOptions, provider: ImportProvider) {
+  const metadataBytes = importMetadataBytes(item.sourceFile, item.conversationId, item.conversationTitle, item.messageId,
+    options.ownerId, options.namespace);
+  const secrets = options.secrets ?? [];
+  const content = redactSensitiveText(item.content, secrets, options.guardrails);
+  const sessionId = `${provider}-${digest(item.conversationId)}`;
+  planned.add(content, metadataBytes, (chunk, part, parts) => ({
+    id: `${provider}-${digest(JSON.stringify([options.ownerId, options.namespace, item.sourceFile, item.conversationId, item.messageId, part, chunk]))}`,
+    text: JSON.stringify(sanitizeMemory({
+      role: item.role,
+      source: `${provider}-import`,
+      sourceFile: item.sourceFile,
+      sourceConversationId: item.conversationId,
+      conversationTitle: item.conversationTitle,
+      sourceMessageId: item.messageId,
+      capturedAt: item.createdAt,
+      part: part + 1,
+      parts,
+      content: chunk,
+    }, secrets, options.guardrails)),
+    memory_type: "message",
+    owner_id: options.ownerId,
+    namespace: options.namespace,
+    session_id: sessionId,
+    topics: [`${provider}-import`, item.kind, item.role.toLowerCase()],
+  }));
 }
 
 async function planImport(
@@ -325,26 +332,29 @@ async function planImport(
   options: ClaudeImportOptions,
 ): Promise<ClaudeImportPlan> {
   const documents = await sourceDocuments(inputPath);
-  const items: ParsedItem[] = [];
+  const planned = new ImportRecords(options.previewLimit);
+  const conversations = new Set<string>();
+  let selected = 0;
+  let skipped = 0;
   for (const document of documents) {
-    if (extname(document.name).toLowerCase() === ".json") {
-      const parsed: unknown = JSON.parse(document.text);
-      if (provider === "chatgpt") {
-        items.push(...parseChatGptConversations(parsed, document.name), ...parseJsonMemories(parsed, document.name, provider));
+    for (const item of documentItems(provider, document)) {
+      conversations.add(item.conversationId);
+      if (selected >= (options.limit ?? Infinity) || !included(item, options) || !roleAllowed(item.role, options.guardrails)) {
+        skipped++;
+        continue;
       }
-      else items.push(...parseConversations(parsed, document.name), ...parseJsonMemories(parsed, document.name, provider));
-    } else {
-      items.push(...parseTextMemories(document.text, document.name, provider));
+      addRecords(planned, item, options, provider);
+      selected++;
     }
   }
-  if (!items.length) throw new Error(`No supported ${provider === "claude" ? "Claude" : "ChatGPT"} records found`);
-  const planned = records(items, options, provider);
+  if (!conversations.size) throw new Error(`No supported ${provider === "claude" ? "Claude" : "ChatGPT"} records found`);
   return {
     inputPath,
     sourceFiles: documents.map((document) => document.name),
-    conversations: new Set(items.map((item) => item.conversationId)).size,
+    conversations: conversations.size,
+    recordCount: planned.recordCount,
     records: planned.records,
-    skipped: items.length - planned.selected,
+    skipped,
   };
 }
 

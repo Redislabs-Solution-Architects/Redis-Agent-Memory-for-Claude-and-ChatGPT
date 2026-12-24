@@ -52,7 +52,9 @@ test("preview never queues or checkpoints; scope and changed contents are reproc
     const path = join(options.directory, "claude", "history.json");
     await writeFile(path, claude("First"));
     const watcher = new ImportWatcher();
-    assert.equal((await watcher.scan({ ...options, write: false }))[0].status, "preview");
+    const [preview] = await watcher.scan({ ...options, write: false });
+    assert.equal(preview.status, "preview");
+    assert.equal(preview.records, 1);
     await assert.rejects(readdir(options.queue), { code: "ENOENT" });
     await assert.rejects(readdir(options.stateDirectory), { code: "ENOENT" });
     assert.deepEqual(await watcher.scan({ ...options, write: false }), []);

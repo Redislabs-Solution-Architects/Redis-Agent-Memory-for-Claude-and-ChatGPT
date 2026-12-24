@@ -113,6 +113,13 @@ test("ICM exports become deterministic, redacted records with importance topics"
   assert.equal(body.originalCreatedAt, "2026-10-01T00:00:00.000Z");
   assert.ok(!decision.text.includes("hunter2") && !decision.text.includes("0.1"));
   assert.deepEqual(planIcmRecords(parseIcmExport(jsonl), { ownerId: "owner", namespace: "project" }).records, plan.records);
+  const preview = planIcmRecords(icmExport, { ownerId: "owner", namespace: "project", previewLimit: 1 });
+  assert.equal(preview.recordCount, 3);
+  assert.deepEqual(preview.records, [decision]);
+  const metadataOptions = { ownerId: "owner", namespace: "project", previewLimit: 0 };
+  for (const field of [{ topic: "é".repeat(4097) }, { keywords: ["é".repeat(4097)] }]) {
+    assert.throws(() => planIcmRecords([{ ...icmExport[1], ...field }], metadataOptions), /metadata exceeds/);
+  }
   const filtered = planIcmRecords(parseIcmExport(jsonl), { ownerId: "owner", namespace: "project", topic: "decisions", after: new Date("2026-09-15T00:00:00Z") });
   assert.equal(filtered.records.length, 1);
 

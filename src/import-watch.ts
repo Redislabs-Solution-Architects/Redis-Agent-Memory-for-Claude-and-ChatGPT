@@ -65,10 +65,10 @@ export class ImportWatcher {
           const snapshot = join(temporary, basename(file));
           await writeFile(snapshot, bytes, { mode: 0o600 });
           const planner = provider === "claude" ? planClaudeImport : planChatGptImport;
-          const plan = await planner(snapshot, options);
+          const plan = await planner(snapshot, { ...options, previewLimit: options.write ? undefined : 0 });
           if (!options.write) {
             this.previewed.add(previewKey);
-            events.push({ provider, file, status: "preview", records: plan.records.length });
+            events.push({ provider, file, status: "preview", records: plan.recordCount });
             continue;
           }
           const result = await enqueueImport(options.queue, plan.records, options.secrets, options.guardrails);
