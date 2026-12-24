@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseEnv } from "node:util";
+import { isAllowedMemoryEndpoint } from "./endpoint.js";
 
 export const memorySettingKeys = [
   "AGENT_MEMORY_BASE_URL", "AGENT_MEMORY_STORE_ID", "AGENT_MEMORY_API_KEY",
@@ -71,8 +72,8 @@ export async function shareProjectSettings(projectRoot: string, env: NodeJS.Proc
   }
   try {
     const url = new URL(values.AGENT_MEMORY_BASE_URL);
-    if (url.protocol !== "https:" || url.username || url.password) throw new Error();
-  } catch { throw new Error("Project AGENT_MEMORY_BASE_URL must be an HTTPS URL without embedded credentials."); }
+    if (!isAllowedMemoryEndpoint(url)) throw new Error();
+  } catch { throw new Error("Project AGENT_MEMORY_BASE_URL must be an HTTPS URL (or HTTP on loopback) without embedded credentials."); }
   const path = sharedSettingsPath(env);
   const contents = `${JSON.stringify(values, null, 2)}\n`;
   const existing = await readOptional(path);
