@@ -47,7 +47,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     features: projectFeatures(env, root),
     contextChars: contextChars(env.AGENT_MEMORY_CONTEXT_CHARS),
     guardrails: loadProjectGuardrails(env.MEMORY_CAPTURE_PROJECT_ROOT ?? env.CLAUDE_PROJECT_DIR ?? process.cwd()),
-    baseUrl: required(env, "AGENT_MEMORY_BASE_URL").replace(/\/+$/, ""),
+    baseUrl: memoryBaseUrl(required(env, "AGENT_MEMORY_BASE_URL")),
     storeId: required(env, "AGENT_MEMORY_STORE_ID"),
     apiKey: required(env, "AGENT_MEMORY_API_KEY"),
     ownerId: optional(env, "AGENT_MEMORY_OWNER_ID") ?? defaultOwnerId(),
@@ -57,6 +57,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     redisUrl: optional(env, "AGENT_MEMORY_REDIS_URL"),
     keyPrefix: keyPrefix(optional(env, "AGENT_MEMORY_KEY_PREFIX")),
   };
+}
+
+function memoryBaseUrl(value: string): string {
+  const url = URL.canParse(value) ? new URL(value) : undefined;
+  if (url?.protocol !== "https:" || url.username || url.password) {
+    throw new Error("AGENT_MEMORY_BASE_URL must be an HTTPS URL without embedded credentials");
+  }
+  return url.href.replace(/\/+$/, "");
 }
 
 function contextChars(value?: string): number {
