@@ -384,7 +384,8 @@ async function main() {
       skipped: plan.skipped,
       ownerId,
       namespace,
-      preview: plan.records.slice(0, preview).map((record) => JSON.parse(record.text)),
+      preview: plan.records.slice(0, preview).map(({ text, ...metadata }) =>
+        provider === "icm" ? { ...JSON.parse(text), ...metadata } : JSON.parse(text)),
     };
     if (!process.argv.includes("--write")) {
       output({ dryRun: true, ...summary });

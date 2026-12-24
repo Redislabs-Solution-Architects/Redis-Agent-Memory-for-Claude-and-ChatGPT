@@ -45,6 +45,17 @@ function slug(value: string): string {
   return value.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "untitled";
 }
 
+/** Rebuild searchable metadata from the sanitized envelope, including on queue retries. */
+export function icmMetadata(envelope: { topic?: string; kind?: string; importance?: string }) {
+  // Text rules can also redact the field name itself.
+  const topic = envelope.topic ?? "[REDACTED]";
+  const topics = ["icm-import"];
+  if (envelope.kind === "memory" || envelope.kind === "fact") topics.push(envelope.kind);
+  topics.push(`icm-${slug(topic)}`, importanceTopic(importance(envelope.importance)));
+  if (/^preference/i.test(topic)) topics.push(preferenceTopic);
+  return { topics, session_id: `icm-${digest(topic)}` };
+}
+
 export function parseIcmExport(raw: string): JsonObject[] {
   const trimmed = raw.trim();
   if (!trimmed) return [];
@@ -103,20 +114,20 @@ export function planIcmRecords(records: JsonObject[], options: IcmImportOptions,
   const planned: CapturedMemory[] = chosen.flatMap(item => {
     const content = redactSensitiveText(item.content, secrets, options.guardrails);
     const chunks = content.match(/[\s\S]{1,6000}/g) ?? [];
-    const topics = ["icm-import", item.kind, `icm-${slug(item.topic)}`, importanceTopic(item.importance)];
-    if (/^preference/i.test(item.topic)) topics.push(preferenceTopic);
-    return chunks.map((chunk, part) => ({
-      id: `icm-${digest(JSON.stringify([options.ownerId, options.namespace, item.kind, item.id, part, chunk]))}`,
-      text: JSON.stringify(sanitizeMemory({
+    return chunks.map((chunk, part) => {
+      const envelope = sanitizeMemory({
         source: "icm-import", icmId: item.id, kind: item.kind, topic: item.topic, importance: item.importance,
         keywords: item.keywords, originalCreatedAt: item.createdAt, part: part + 1, parts: chunks.length, content: chunk,
-      }, secrets, options.guardrails)),
-      memory_type: "message" as const,
-      owner_id: options.ownerId,
-      namespace: options.namespace,
-      session_id: `icm-${digest(item.topic)}`,
-      topics,
-    }));
+      }, secrets, options.guardrails);
+      return {
+        id: `icm-${digest(JSON.stringify([options.ownerId, options.namespace, item.kind, item.id, part, chunk]))}`,
+        text: JSON.stringify(envelope),
+        memory_type: "message" as const,
+        owner_id: options.ownerId,
+        namespace: options.namespace,
+        ...icmMetadata(envelope),
+      };
+    });
   });
   return {
     inputPath, sourceFiles: [inputPath],

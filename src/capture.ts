@@ -8,6 +8,7 @@ import { projectIdentity } from "./project-identity.js";
 export { projectNamespace } from "./project-identity.js";
 import * as z from "zod/v4";
 import { featuresSchema } from "./features.js";
+import { icmMetadata } from "./icm-import.js";
 import { observation, observationAllowed, observationConfigSchema, type HookInput, type ObservationConfig } from "./hook-observations.js";
 import { deliverSession, sessionRequest, SessionCaptureError, type SessionCapture, type SessionCaptureTransport } from "./session-capture.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -140,6 +141,14 @@ function capturedRoleAllowed(text: string, guardrails: Guardrails, policy?: Obse
   catch { return guardrails.capturePrompts !== false && guardrails.captureResponses !== false; }
 }
 
+function sanitizeQueuedMemory(memory: CapturedMemory, secrets: string[], guardrails: Guardrails): CapturedMemory {
+  if (memory.topics[0] === "icm-import") {
+    const envelope = sanitizeMemory(JSON.parse(memory.text), secrets, guardrails);
+    return { ...memory, text: JSON.stringify(envelope), ...icmMetadata(envelope) };
+  }
+  return { ...memory, text: sanitizeCapturedText(memory.text, secrets, guardrails) };
+}
+
 export async function enqueue(directory: string, entry: QueueEntry, secrets: string[] = [], guardrails: Guardrails = {}): Promise<string> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   // Serialize only local enqueue commits, never network delivery. A durable
@@ -179,7 +188,7 @@ export async function enqueue(directory: string, entry: QueueEntry, secrets: str
     const filename = `${String(sequence).padStart(20, "0")}-${randomUUID()}.json`;
     const temporary = join(directory, `${filename}.tmp`);
     final = join(directory, filename);
-    await writeFile(temporary, JSON.stringify({ ...entry, memories: entry.memories.filter(memory => capturedRoleAllowed(memory.text, guardrails)).map(memory => ({ ...memory, text: sanitizeCapturedText(memory.text, secrets, guardrails) })) }), { mode: 0o600, flag: "wx" });
+    await writeFile(temporary, JSON.stringify({ ...entry, memories: entry.memories.filter(memory => capturedRoleAllowed(memory.text, guardrails)).map(memory => sanitizeQueuedMemory(memory, secrets, guardrails)) }), { mode: 0o600, flag: "wx" });
     await rename(temporary, final);
   } finally { await lock.close(); await unlink(lockPath); }
   await recordBatch(directory, "capture", entry.memories.filter(memory => capturedRoleAllowed(memory.text, guardrails)));
@@ -263,7 +272,7 @@ export async function flush(directory: string, transport: CaptureTransport, secr
             if (error.code === "ENOENT") return "";
             throw error;
           });
-          if (!acknowledged) batch.push({ ...memory, text: sanitizeCapturedText(memory.text, secrets, guardrails) });
+          if (!acknowledged) batch.push(sanitizeQueuedMemory(memory, secrets, guardrails));
         }
         if (!batch.length) continue;
         const response = await transport.create(batch);
