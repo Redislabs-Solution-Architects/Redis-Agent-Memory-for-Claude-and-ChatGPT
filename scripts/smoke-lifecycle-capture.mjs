@@ -1,3 +1,4 @@
+import { approveFixture } from "./capture-fixture.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -7,6 +8,7 @@ import { pathToFileURL } from "node:url";
 
 // Executes packaged commands from both manifests. This verifies handler delivery,
 // not that a real host dispatches these events (in particular PreCompact).
+const revocations = [];
 const directory = await mkdtemp(join(tmpdir(), "ram-lifecycle-smoke-"));
 try {
   const mock = resolve("scripts/agent-memory-mock.mjs");
@@ -28,6 +30,7 @@ try {
       AGENT_MEMORY_CONFIG_FILE: join(directory, "no-browser-settings.json"),
       AGENT_MEMORY_SHARED_SETTINGS_FILE: join(directory, "no-shared-settings.json"),
       NODE_OPTIONS: "--import=" + pathToFileURL(mock).href, TEST_CALLS: calls, TEST_DATABASE: database };
+    const cli = join(installed, "server", source === "claude" ? "capture-cli.mjs" : "capture-cli.js");
     const hooks = JSON.parse(await readFile(join(installed, "hooks/hooks.json"), "utf8")).hooks;
     assert.equal(Object.keys(hooks).length, expected);
     function run(event, fields = {}, outage = false) {
@@ -37,6 +40,10 @@ try {
       assert(!result.stderr.includes("test-key"));
       assert.deepEqual(JSON.parse(result.stdout), {});
     }
+    run("UserPromptSubmit", { prompt: "Unenrolled fixture prompt" });
+    assert.equal(await readFile(calls, "utf8"), "");
+    await assert.rejects(readdir(join(project, ".memory-capture")), { code: "ENOENT" });
+    revocations.push(approveFixture(cli, project, env));
     const tool = { tool_name: "Bash", tool_use_id: "tool-1", tool_input: { command: "npm test", apiKey: "test-key" } };
     run("PreToolUse", tool, true);
     const queue = join(project, ".memory-capture/queue");
@@ -87,4 +94,7 @@ try {
     assert(diagnosticFiles.some(file => file.endsWith("-PreCompact.json")));
     console.log(`${source}: ${expected} manifest hooks, bounded observations, privacy, exclusions, outage/retry, replay receipts, and event dispatch diagnostics passed (mock transport; no host dispatch claim).`);
   }
-} finally { await rm(directory, { recursive: true, force: true }); }
+} finally {
+  for (const revoke of revocations) revoke();
+  await rm(directory, { recursive: true, force: true });
+}

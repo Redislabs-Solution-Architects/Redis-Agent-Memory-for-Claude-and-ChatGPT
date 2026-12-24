@@ -48,7 +48,7 @@ test("environment overrides project settings and blank templates fall back to sh
   assert.ok(!JSON.stringify(report).includes("session-key"));
 });
 
-test("a new Git worktree and separate checkout pass doctor using one shared settings file", async (t) => {
+test("a new Git worktree and separate checkout resolve shared settings but require their own approval", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "ram-checkouts-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const original = join(directory, "original");
@@ -73,9 +73,10 @@ test("a new Git worktree and separate checkout pass doctor using one shared sett
   for (const project of [worktree, checkout]) {
     await assert.rejects(readFile(join(project, ".env")), { code: "ENOENT" });
     const doctor = spawnSync(process.execPath, [cli, "doctor", "--project", project, "--plugin"], { env, encoding: "utf8" });
-    assert.equal(doctor.status, 0, doctor.stderr);
+    assert.equal(doctor.status, 1, doctor.stderr);
     const report = JSON.parse(doctor.stdout);
-    assert.equal(report.ok, true);
+    assert.equal(report.approved, false);
+    assert.deepEqual(report.issues, ["The project and Redis destination require capture approval"]);
     assert.equal(report.environment.projectEnvExists, false);
     assert.equal(report.environment.credentialSources.AGENT_MEMORY_API_KEY, "shared");
     assert.ok(!doctor.stdout.includes("secret-test-key"));

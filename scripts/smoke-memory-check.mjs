@@ -1,3 +1,4 @@
+import { approveFixture } from "./capture-fixture.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
@@ -5,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+const revocations = [];
 const root = await mkdtemp(join(tmpdir(), "ram-diagnostic-smoke-"));
 try {
   const mock = resolve("scripts/agent-memory-mock.mjs");
@@ -17,14 +19,16 @@ try {
     ["codex", resolve("plugins/redis-agent-memory/server/capture-cli.js")],
     ["claude", resolve("plugins/redis-agent-memory-claude/server/capture-cli.mjs")],
   ];
+  const env = {PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+    NODE_OPTIONS: "--import=" + pathToFileURL(mock).href, TEST_DATABASE: database,
+    AGENT_MEMORY_BASE_URL: "https://memory.example.test", AGENT_MEMORY_STORE_ID: "test", AGENT_MEMORY_API_KEY: "test-key",
+    AGENT_MEMORY_SHARED_SETTINGS_FILE: join(root, "no-shared.json"), AGENT_MEMORY_CONFIG_FILE: join(root, "no-browser.json")};
+  revocations.push(approveFixture(clients[0][1], project, env));
   function run(client, args, extra = {}, input) {
     const [source, cli] = client;
     const result = spawnSync(process.execPath, [cli, ...args, "--client", source, "--project", project], {
       cwd: project, encoding: "utf8", input: input ? JSON.stringify(input) : undefined,
-      env: {PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
-        NODE_OPTIONS: "--import=" + pathToFileURL(mock).href, TEST_DATABASE: database,
-        AGENT_MEMORY_BASE_URL: "https://memory.example.test", AGENT_MEMORY_STORE_ID: "test", AGENT_MEMORY_API_KEY: "test-key",
-        AGENT_MEMORY_SHARED_SETTINGS_FILE: join(root, "no-shared.json"), AGENT_MEMORY_CONFIG_FILE: join(root, "no-browser.json"), ...extra},
+      env: { ...env, ...extra },
     });
     assert(!result.stderr.includes("test-key"), "Errors must not leak credentials");
     return {...result, lines: result.stdout.trim().split("\n").filter(Boolean).map(line => JSON.parse(line))};
@@ -78,4 +82,7 @@ try {
     assert.equal(invalid.lines[0].ownerId, null);
   }
   console.log("Packaged clients: marker capture, outage/retry, cross-client scope, hook output and metadata diagnostics passed.");
-} finally { await rm(root, {recursive: true, force: true}); }
+} finally {
+  for (const revoke of revocations) revoke();
+  await rm(root, {recursive: true, force: true});
+}

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Opt-in real Codex CLI hook dispatch and /compact check (Unix PTY required)."""
+from contextlib import ExitStack
 import errno
 import fcntl
 import struct
@@ -24,7 +25,7 @@ codex = shutil.which('codex')
 if not node or not codex:
     raise SystemExit('Install/authenticate Codex CLI and Node.js before this opt-in check.')
 
-with tempfile.TemporaryDirectory(prefix='ram-codex-host-') as temporary:
+with tempfile.TemporaryDirectory(prefix='ram-codex-host-') as temporary, ExitStack() as cleanup:
     project = Path(temporary).resolve()
     os.chmod(project, 0o700)
     home = project / 'home'
@@ -39,6 +40,13 @@ with tempfile.TemporaryDirectory(prefix='ram-codex-host-') as temporary:
     }))
     dispatch = project / 'dispatch.jsonl'
     cli = root / 'plugins/redis-agent-memory/server/capture-cli.js'
+    url, store = 'https://memory.example.test', 'host-fixture'
+    settings = dict(os.environ, AGENT_MEMORY_BASE_URL=url, AGENT_MEMORY_STORE_ID=store)
+    approval = subprocess.run([node, str(cli), 'configure', '--project', str(project), '--approve-url', url,
+                               '--approve-store', store], env=settings, check=True, capture_output=True)
+    assert json.loads(approval.stdout)['approved']
+    cleanup.callback(subprocess.run, [node, str(cli), 'uninstall', '--project', str(project)],
+                     env=settings, check=True, capture_output=True)
     wrapper = project / 'hook.mjs'
     # Only hooks are offline. The actual host and compaction use the installed
     # authenticated Codex CLI. No real memory credentials enter this fixture.
@@ -49,11 +57,13 @@ const event=JSON.parse(raw);
 appendFileSync(DISPATCH, JSON.stringify(event)+'\\n');
 const env={...process.env};
 for(const key of Object.keys(env)) if(key.startsWith('AGENT_MEMORY_') || key.startsWith('REDIS_CLOUD_') || key.startsWith('MEMORY_CAPTURE_')) delete env[key];
+env.AGENT_MEMORY_BASE_URL=FIXTURE_URL;
+env.AGENT_MEMORY_STORE_ID=FIXTURE_STORE;
 env.AGENT_MEMORY_CONFIG_FILE=PROJECT+'/absent.json';
 env.AGENT_MEMORY_SHARED_SETTINGS_FILE=PROJECT+'/absent-shared.json';
 const result=spawnSync(process.execPath,[CLI,'hook','codex','--project',PROJECT],{env,input:raw,encoding:'utf8'});
 process.stdout.write(result.stdout ?? '{}');
-'''.replace('DISPATCH', json.dumps(str(dispatch))).replace('PROJECT', json.dumps(str(project))).replace('CLI', json.dumps(str(cli))))
+'''.replace('FIXTURE_URL', json.dumps(url)).replace('FIXTURE_STORE', json.dumps(store)).replace('DISPATCH', json.dumps(str(dispatch))).replace('PROJECT', json.dumps(str(project))).replace('CLI', json.dumps(str(cli))))
     manifest = json.loads((root / 'plugins/redis-agent-memory/hooks/hooks.json').read_text())
     import shlex
     for groups in manifest['hooks'].values():

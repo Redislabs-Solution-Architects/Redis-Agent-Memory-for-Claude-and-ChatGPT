@@ -8,6 +8,8 @@ The project hooks save submitted prompts and final assistant responses to Redis 
 
 For routine status checks, retries, installation in another project, and removal, see [Automatic saving operations](automatic-saving-operations.md).
 
+Automatic capture requires approval for each checkout and Redis destination, including on upgrade. Run `ram-capture configure --project PATH` (or the packaged CLI) to see the effective HTTPS URL and store ID. After reviewing both, repeat the command with `--approve-url URL --approve-store ID`. This authorizes automatic capture, prompt recall and delivery of queued records to that store. Approval lives in the OS account’s private configuration directory. A changed destination or a new checkout needs a separate approval. `uninstall` revokes approval and preserves the queue.
+
 ## Claude Code marketplace (default)
 
 Install **Redis Agent Memory** through **Add marketplace**, then run `/redis-agent-memory:setup-redis-memory` in a local Claude Code project. Follow the [Claude Desktop quickstart](quickstart-claude-desktop.md). Claude plugin v0.1.10 registers 12 lifecycle events in `hooks/hooks.json` and bundles a standalone capture CLI; no clone or source build is required.
@@ -22,7 +24,7 @@ Use one capture hook installation per project. When developing this repository w
 
 1. Install Node.js 20.12 or later, then run `npm ci` and `npm run capture:install` from a source checkout.
 2. Configure the generated private `.env` with the Redis endpoint, store ID, and API key. Existing `.env`, `.memory-capture.json`, hooks, and ignore rules are preserved or merged rather than replaced.
-3. Run `npm run capture:doctor`. It reports missing local setup without contacting Redis.
+3. Approve the project and destination with `ram-capture configure` as described above, then run `npm run capture:doctor`. It reports missing local setup without contacting Redis.
 4. Check `.memory-capture.json`. Capture is enabled for this project; edit `enabled` to `false` to turn it off.
 5. For Codex, use `/hooks` in a local session to inspect and trust the project's hook definitions. Trust is recorded against the exact definition, so changed hooks require another review. Start a new local session after installation or approval. A hook listed in the config is not proof that it has been trusted or executed.
 6. Submit an ordinary prompt, then run `npm run capture:status`. A zero pending count means no entries are awaiting delivery; also verify a record in Redis or ask the connected agent to retrieve it.

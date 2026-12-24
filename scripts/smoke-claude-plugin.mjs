@@ -1,3 +1,4 @@
+import { approveFixture } from "./capture-fixture.mjs";
 import assert from "node:assert/strict";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
@@ -7,6 +8,7 @@ import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
+const revocations = [];
 const directory = await mkdtemp(join(tmpdir(), "claude-memory-installed-"));
 const installed = join(directory, "plugin with spaces");
 await cp(resolve("plugins/redis-agent-memory-claude"), installed, { recursive: true });
@@ -49,6 +51,7 @@ try {
   assert.equal(cli("configure").environment.projectEnvExists, true);
   const captureConfigPath = join(project, ".memory-capture.json");
   await writeFile(captureConfigPath, JSON.stringify({ ...JSON.parse(await readFile(captureConfigPath, "utf8")), sessionCapture: false }));
+  revocations.push(approveFixture(join(installed, "server/capture-cli.mjs"), project, env, "https://memory.example.test", "smoke"));
   assert.equal(cli("doctor", "--plugin").ok, true, "Browser credentials must also configure capture");
   const hooks = JSON.parse(await readFile(join(installed, "hooks/hooks.json"), "utf8")).hooks;
   const hook = (event, fields = {}, context = false) => {
@@ -67,9 +70,16 @@ try {
       return Promise.all(names.map(async name => JSON.parse(await readFile(join(queue, name), "utf8"))));
     } catch (error) { if (error.code === "ENOENT") return []; throw error; }
   };
-  // Force delivery to fail before fetch; the hook must retain events and allow the chat to continue.
+  const calls = join(directory, "calls.jsonl");
+  const mock = resolve("scripts/agent-memory-mock.mjs");
+  env.NODE_OPTIONS = '--import=' + pathToFileURL(mock).href;
+  Object.assign(env, { TEST_CALLS: calls, TEST_DATABASE: join(directory, "memory-db.json"), TEST_STORE_ID: "smoke" });
   const savedSettings = JSON.parse(await readFile(settings, "utf8"));
-  await writeFile(settings, JSON.stringify({ ...savedSettings, AGENT_MEMORY_BASE_URL: "http://offline.invalid" }));
+  await writeFile(settings, JSON.stringify({ ...savedSettings, AGENT_MEMORY_STORE_ID: "different-store" }));
+  hook("UserPromptSubmit", { prompt: "Skip capture after a destination change" });
+  assert.equal((await queued()).length, 0);
+  await writeFile(settings, JSON.stringify(savedSettings));
+  env.TEST_MODE = "outage";
   hook("UserPromptSubmit", { prompt: "Remember test-key" });
   hook("UserPromptSubmit", { prompt: "Remember test-key" });
   hook("Stop", { last_assistant_message: "Saved your decision" });
@@ -78,6 +88,13 @@ try {
   const entries = await queued();
   assert.equal(entries.length, 3);
   assert.equal(new Set(entries.map(entry => entry.memories[0].id)).size, 3);
+  await writeFile(settings, JSON.stringify({ ...savedSettings, AGENT_MEMORY_STORE_ID: "different-store" }));
+  const retry = spawnSync(process.execPath, [join(installed, "server/capture-cli.mjs"), "flush", "--project", project],
+    { env, cwd: directory, encoding: "utf8" });
+  assert.equal(retry.status, 1);
+  assert.match(retry.stderr, /approve-url/);
+  assert.equal((await queued()).length, entries.length);
+  await writeFile(settings, JSON.stringify(savedSettings));
   const messages = entries.flatMap(entry => entry.memories.map(memory => JSON.parse(memory.text)));
   assert.equal(messages.filter(message => message.role === "USER").length, 2);
   assert.ok(messages.every(message => message.source === "claude"));
@@ -85,11 +102,7 @@ try {
   assert.ok(messages.filter(message => message.role === "USER").every(message => message.content === "Remember [REDACTED]"));
   // Exercise successful delivery and recall through the bundled handler.
   // A preload intercepts fetch, so this test never contacts an external service.
-  const calls = join(directory, "calls.jsonl");
-  const mock = resolve("scripts/agent-memory-mock.mjs");
-  await writeFile(settings, JSON.stringify(savedSettings));
-  env.NODE_OPTIONS = '--import=' + pathToFileURL(mock).href;
-  Object.assign(env, { TEST_CALLS: calls, TEST_DATABASE: join(directory, "memory-db.json"), TEST_STORE_ID: "smoke" });
+  delete env.TEST_MODE;
   const started = hook("SessionStart", {}, true);
   // Startup recall returns what the outage queue just delivered, from the project's namespace.
   assert.ok(started.hookSpecificOutput.additionalContext.includes("Saved your decision"));
@@ -108,4 +121,8 @@ try {
   hook("UserPromptSubmit", { prompt: "Unconfigured project" });
   assert.equal((await queued()).length, 0);
   console.log("Installed Claude plugin: browser setup, credential reuse, prompt/response hooks, outage/retry delivery, startup recall, redaction, and opt-out passed.");
-} finally { await client.close(); await rm(directory, { recursive: true, force: true }); }
+} finally {
+  for (const revoke of revocations) revoke();
+  await client.close();
+  await rm(directory, { recursive: true, force: true });
+}

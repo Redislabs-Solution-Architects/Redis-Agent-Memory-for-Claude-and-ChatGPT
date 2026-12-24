@@ -1,3 +1,4 @@
+import { approveFixture } from "./capture-fixture.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -5,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+const revocations = [];
 const directory = await mkdtemp(join(tmpdir(), "prompt-recall-"));
 try {
   const mock = resolve("scripts/agent-memory-mock.mjs");
@@ -34,6 +36,8 @@ try {
       NODE_OPTIONS: '--import=' + pathToFileURL(mock).href, TEST_CALLS: calls, TEST_DATABASE: database };
     const config = { enabled: true, sessionCapture: false, ownerId: "test-person", namespace: "test-project" };
     const configPath = join(project, ".memory-capture.json");
+    const cli = join(installed, "server", source === "claude" ? "capture-cli.mjs" : "capture-cli.js");
+    revocations.push(approveFixture(cli, project, env));
     const hooks = JSON.parse(await readFile(join(installed, "hooks/hooks.json"), "utf8"));
     const command = hooks.hooks.UserPromptSubmit[0].hooks[0].command;
     async function run(mode, settings = {}, event = "UserPromptSubmit", prompt = "Checkout retries test-key mem1_sample") {
@@ -86,4 +90,7 @@ try {
     assert.ok(noPrompts.calls.some(call => call.name === "search_long_term_memory"));
     console.log(`${source}: packaged prompt recall, scoped semantic query, search-before-save, independent failures, retrieval opt-out, and matching write scope passed.`);
   }
-} finally { await rm(directory, { recursive: true, force: true }); }
+} finally {
+  for (const revoke of revocations) revoke();
+  await rm(directory, { recursive: true, force: true });
+}

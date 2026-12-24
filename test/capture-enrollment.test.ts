@@ -1,0 +1,33 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { approveCapture, captureApproved, captureDestination, revokeCapture } from "../src/capture-enrollment.js";
+
+test("capture approval belongs to one checkout and one Redis destination", async t => {
+  const root = await mkdtemp(join(tmpdir(), "ram-approval-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const project = join(root, "checkout");
+  const other = join(root, "other-checkout");
+  const state = join(root, "private");
+  await Promise.all([mkdir(project), mkdir(other)]);
+  const destination = captureDestination("https://memory.example.test/tenant", "store-1")!;
+  assert.equal(await captureApproved(project, destination, state), false);
+  await assert.rejects(approveCapture(project, destination, project), /outside the project/);
+  await approveCapture(project, destination, state);
+  assert.equal(await captureApproved(project, destination, state), true);
+  assert.equal(await captureApproved(other, destination, state), false);
+  assert.equal(await captureApproved(project, { ...destination, url: destination.url + "/other" }, state), false);
+  assert.equal(await captureApproved(project, { ...destination, storeId: "store-2" }, state), false);
+  assert.equal(await captureApproved(project, undefined, state), false);
+  await rename(project, join(root, "previous-checkout"));
+  await mkdir(project);
+  assert.equal(await captureApproved(project, destination, state), false);
+  await approveCapture(project, destination, state);
+  const [receipt] = await readdir(state);
+  await writeFile(join(state, receipt), "{}");
+  assert.equal(await captureApproved(project, destination, state), false);
+  await revokeCapture(project, state);
+  assert.deepEqual(await readdir(state), []);
+});
