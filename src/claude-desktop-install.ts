@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 export const claudeDesktopServerName = "redis-agent-memory-bridge";
 const managedMarker = "REDIS_AGENT_MEMORY_MCP_MANAGED";
@@ -87,12 +87,12 @@ async function ensureEnvironment(projectRoot: string): Promise<boolean> {
 export function claudeDesktopBridge(
   nodePath: string,
   serverPath: string,
-  environmentPath: string,
+  projectRoot: string,
 ): JsonObject {
   return {
     command: nodePath,
-    args: [`--env-file=${environmentPath}`, serverPath],
-    env: { [managedMarker]: "1" },
+    args: [serverPath],
+    env: { [managedMarker]: "1", MEMORY_CAPTURE_PROJECT_ROOT: resolve(projectRoot) },
   };
 }
 
@@ -139,8 +139,7 @@ export async function installClaudeDesktopBridge(
     );
   }
 
-  const environmentPath = join(projectRoot, ".env");
-  const bridge = claudeDesktopBridge(nodePath, serverPath, environmentPath);
+  const bridge = claudeDesktopBridge(nodePath, serverPath, projectRoot);
   const changed = JSON.stringify(existing) !== JSON.stringify(bridge);
   if (changed) {
     await writeJsonAtomic(configPath, {

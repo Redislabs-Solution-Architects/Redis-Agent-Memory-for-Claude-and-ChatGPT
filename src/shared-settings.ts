@@ -11,6 +11,10 @@ export const memorySettingKeys = [
   "AGENT_MEMORY_SUPERSESSION", "AGENT_MEMORY_GRAPH",
 ] as const;
 const credentials = memorySettingKeys.slice(0, 3);
+const projectOnlySettingKeys = [
+  "MEMORY_CAPTURE_OWNER_ID", "AGENT_MEMORY_CONTEXT_CHARS",
+  "POSTHOG_ENABLED", "POSTHOG_API_KEY", "POSTHOG_HOST", "POSTHOG_DISTINCT_ID", "DO_NOT_TRACK",
+] as const;
 const parseProjectEnv = (text: string): Record<string, string> => Object.fromEntries(
   Object.entries(parseEnv(text)).filter((entry): entry is [string, string] => entry[1] !== undefined),
 );
@@ -51,10 +55,10 @@ export async function loadMemoryEnvironment(projectRoot: string, env: NodeJS.Pro
     else if (source === "shared") env[key] = shared[key];
     if (credentials.includes(key)) sources[key] = source;
   }
-  // Preserve the old project dotenv behavior for non-Redis options such as
-  // MEMORY_CAPTURE_OWNER_ID; never import arbitrary keys from the shared file.
-  for (const [key, value] of Object.entries(project)) {
-    if (!(memorySettingKeys as readonly string[]).includes(key) && env[key] === undefined) env[key] = value;
+  // Project settings must never supply interpreter or subprocess options.
+  for (const key of projectOnlySettingKeys) {
+    const value = project[key];
+    if (value !== undefined && env[key] === undefined) env[key] = value;
   }
   return { projectEnvPath, projectEnvExists: projectText !== undefined, sharedSettingsPath: sharedPath,
     sharedSettingsExists: sharedText !== undefined, credentialSources: sources };

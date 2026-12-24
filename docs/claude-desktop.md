@@ -69,6 +69,8 @@ npm run capture:install:claude-desktop
 
 The command builds the bridge and merges `redis-agent-memory-bridge` into Claude Desktop's existing `mcpServers` configuration. It preserves unrelated settings and servers, refuses to overwrite an entry with the same name that it does not manage, creates a private `.env` only when missing, and adds `.env` to `.gitignore`.
 
+If you previously used the CLI installer, rerun it from the updated bridge checkout before reopening Desktop. Use the same `--project` and `--claude-config` paths you used for the original install. For example, to update an external project with the default Desktop config, run `npm run capture:install:claude-desktop -- --project "/absolute/path/to/project"`. This replaces the saved Node `--env-file` argument so the bridge reads supported project settings after Node starts.
+
 Fill in the generated `.env`:
 
 ```dotenv
