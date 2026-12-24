@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Concept graph in the store's database</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Geist', system-ui, sans-serif; background: #2d3142; color: #f5f5f5; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1024px; width: 100%; min-width: 0; }
+    .eyebrow { font-family: 'Geist Mono', ui-monospace, monospace; font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: #bfc0c0; margin-bottom: 0.5rem; }
+    h1 { font-family: 'Instrument Serif', serif; font-size: 28px; font-weight: 400; letter-spacing: -0.02em; line-height: 1.15; margin-bottom: 1.5rem; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    svg { width: 100%; min-width: 944px; display: block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Architecture · concept graph</p>
+    <h1>Concept graph in the store's database</h1>
+    <div class="diagram-container">
+    <svg viewBox="0 0 944 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="graph-data-layout-dark-title graph-data-layout-dark-desc">
+<title id="graph-data-layout-dark-title">Concept graph keys in the Agent Memory database</title>
+<desc id="graph-data-layout-dark-desc">The bridge's concept tools write plain Redis hashes and sets under one prefix and hash tag per scope, in the same database as the Agent Memory store, and a Lua script updates a link, its active edges and its history atomically.</desc>
+<defs>
+  <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="0.9" fill="rgba(245,245,245,0.1)"/></pattern>
+  <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bfc0c0"/></marker>
+  <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#f08a59"/></marker>
+  <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#739fdf"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#2d3142"/>
+<rect width="100%" height="100%" fill="url(#dots)" opacity="0.55"/>
+<rect x="296" y="40" width="616" height="56" rx="8" fill="rgba(245,245,245,0.02)" stroke="rgba(245,245,245,0.12)" stroke-width="0.8"/>
+<rect x="308" y="44" width="150" height="12" rx="2" fill="#2d3142"/>
+<text x="383.0" y="53" fill="#949eb2" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">AGENT MEMORY STORE KEYS</text>
+<text x="604" y="76" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">managed by the service · the bridge user gets NOPERM here</text>
+<rect x="296" y="112" width="616" height="208" rx="8" fill="rgba(245,245,245,0.02)" stroke="rgba(245,245,245,0.12)" stroke-width="0.8"/>
+<rect x="308" y="116" width="294" height="12" rx="2" fill="#2d3142"/>
+<text x="455.0" y="125" fill="#949eb2" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">PREFIX ram-bridge:graph:{scope}: · ONE HASH TAG</text>
+<path d="M 184,156 H 316" fill="none" stroke="#bfc0c0" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="226.0" y="138" width="48" height="12" rx="2" fill="#2d3142"/>
+<text x="250" y="147" fill="#bfc0c0" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">UPSERT</text>
+<path d="M 120,184 V 224" fill="none" stroke="#bfc0c0" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="124.0" y="198" width="84" height="12" rx="2" fill="#2d3142"/>
+<text x="166" y="207" fill="#bfc0c0" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CONCEPT_LINK</text>
+<path d="M 184,252 H 316" fill="none" stroke="#f08a59" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+<rect x="232.0" y="234" width="36" height="12" rx="2" fill="#2d3142"/>
+<text x="250" y="243" fill="#f08a59" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">EVAL</text>
+<g data-node="Concept tools">
+<rect x="56" y="128" width="128" height="56" rx="6" fill="#2d3142"/>
+<rect x="56" y="128" width="128" height="56" rx="6" fill="rgba(191,192,192,0.10)" stroke="#949eb2" stroke-width="1"/>
+<rect x="64" y="136" width="26" height="12" rx="2" fill="transparent" stroke="rgba(148,158,178,0.40)" stroke-width="0.8"/>
+<text x="77.0" y="145" fill="#949eb2" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MCP</text>
+<text x="120.0" y="162" fill="#f5f5f5" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Concept tools</text>
+<text x="120.0" y="176" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">concept_* over MCP</text>
+</g>
+<g data-node="Link script">
+<rect x="56" y="224" width="128" height="56" rx="6" fill="#2d3142"/>
+<rect x="56" y="224" width="128" height="56" rx="6" fill="rgba(191,192,192,0.10)" stroke="#949eb2" stroke-width="1"/>
+<rect x="64" y="232" width="26" height="12" rx="2" fill="transparent" stroke="rgba(148,158,178,0.40)" stroke-width="0.8"/>
+<text x="77.0" y="241" fill="#949eb2" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">LUA</text>
+<text x="120.0" y="258" fill="#f5f5f5" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Link script</text>
+<text x="120.0" y="272" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Lua, atomic</text>
+</g>
+<g data-node="Concept">
+<rect x="316" y="128" width="128" height="56" rx="6" fill="#2d3142"/>
+<rect x="316" y="128" width="128" height="56" rx="6" fill="rgba(245,245,245,0.05)" stroke="#bfc0c0" stroke-width="1"/>
+<rect x="324" y="136" width="32" height="12" rx="2" fill="transparent" stroke="rgba(191,192,192,0.50)" stroke-width="0.8"/>
+<text x="340.0" y="145" fill="#bfc0c0" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">HASH</text>
+<text x="380.0" y="162" fill="#f5f5f5" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Concept</text>
+<text x="380.0" y="176" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">concept:&lt;id&gt; hash</text>
+</g>
+<g data-node="Name index">
+<rect x="464" y="128" width="128" height="56" rx="6" fill="#2d3142"/>
+<rect x="464" y="128" width="128" height="56" rx="6" fill="rgba(245,245,245,0.05)" stroke="#bfc0c0" stroke-width="1"/>
+<rect x="472" y="136" width="32" height="12" rx="2" fill="transparent" stroke="rgba(191,192,192,0.50)" stroke-width="0.8"/>
+<text x="488.0" y="145" fill="#bfc0c0" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">HASH</text>
+<text x="528.0" y="162" fill="#f5f5f5" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Name index</text>
+<text x="528.0" y="176" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">names hash</text>
+</g>
+<g data-node="Ontology">
+<rect x="612" y="128" width="128" height="56" rx="6" fill="#2d3142"/>
+<rect x="612" y="128" width="128" height="56" rx="6" fill="rgba(245,245,245,0.05)" stroke="#bfc0c0" stroke-width="1"/>
+<rect x="620" y="136" width="26" height="12" rx="2" fill="transparent" stroke="rgba(191,192,192,0.50)" stroke-width="0.8"/>
+<text x="633.0" y="145" fill="#bfc0c0" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STR</text>
+<text x="676.0" y="162" fill="#f5f5f5" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Ontology</text>
+<text x="676.0" y="176" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ontology JSON</text>
+</g>
+<g data-node="Concept index">
+<rect x="760" y="128" width="128" height="56" rx="6" fill="#2d3142"/>
+<rect x="760" y="128" width="128" height="56" rx="6" fill="rgba(245,245,245,0.05)" stroke="#bfc0c0" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="768" y="136" width="20" height="12" rx="2" fill="transparent" stroke="rgba(191,192,192,0.50)" stroke-width="0.8"/>
+<text x="778.0" y="145" fill="#bfc0c0" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">QE</text>
+<text x="824.0" y="162" fill="#f5f5f5" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Concept index</text>
+<text x="824.0" y="176" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FT, else word match</text>
+</g>
+<g data-node="Link">
+<rect x="316" y="224" width="128" height="56" rx="6" fill="#2d3142"/>
+<rect x="316" y="224" width="128" height="56" rx="6" fill="rgba(240,138,89,0.08)" stroke="#f08a59" stroke-width="1"/>
+<rect x="324" y="232" width="32" height="12" rx="2" fill="transparent" stroke="rgba(240,138,89,0.50)" stroke-width="0.8"/>
+<text x="340.0" y="241" fill="#f08a59" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">HASH</text>
+<text x="380.0" y="258" fill="#f5f5f5" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Link</text>
+<text x="380.0" y="272" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">link:s|rel|t hash</text>
+</g>
+<g data-node="Active edges">
+<rect x="464" y="224" width="128" height="56" rx="6" fill="#2d3142"/>
+<rect x="464" y="224" width="128" height="56" rx="6" fill="rgba(245,245,245,0.05)" stroke="#bfc0c0" stroke-width="1"/>
+<rect x="472" y="232" width="26" height="12" rx="2" fill="transparent" stroke="rgba(191,192,192,0.50)" stroke-width="0.8"/>
+<text x="485.0" y="241" fill="#bfc0c0" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SET</text>
+<text x="528.0" y="258" fill="#f5f5f5" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Active edges</text>
+<text x="528.0" y="272" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">out: and in: sets</text>
+</g>
+<g data-node="History">
+<rect x="612" y="224" width="128" height="56" rx="6" fill="#2d3142"/>
+<rect x="612" y="224" width="128" height="56" rx="6" fill="rgba(245,245,245,0.05)" stroke="#bfc0c0" stroke-width="1"/>
+<rect x="620" y="232" width="26" height="12" rx="2" fill="transparent" stroke="rgba(191,192,192,0.50)" stroke-width="0.8"/>
+<text x="633.0" y="241" fill="#bfc0c0" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SET</text>
+<text x="676.0" y="258" fill="#f5f5f5" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">History</text>
+<text x="676.0" y="272" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">links:&lt;id&gt; set</text>
+</g>
+<path d="M 316,292 V 300 H 740 V 292" fill="none" stroke="#f08a59" stroke-width="0.8"/>
+<rect x="498.0" y="294" width="60" height="12" rx="2" fill="#2d3142"/>
+<text x="528" y="303" fill="#f08a59" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ONE EVAL</text>
+<line x1="32" y1="336" x2="912" y2="336" stroke="rgba(245,245,245,0.1)" stroke-width="0.8"/>
+<text x="32" y="352" fill="#bfc0c0" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+<rect x="32" y="368" width="14" height="10" rx="2" fill="rgba(240,138,89,0.08)" stroke="#f08a59" stroke-width="1"/>
+<text x="52" y="376" fill="#bfc0c0" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Dated link, kept after it ends</text>
+<rect x="232" y="368" width="14" height="10" rx="2" fill="rgba(245,245,245,0.05)" stroke="#bfc0c0" stroke-width="1"/>
+<text x="252" y="376" fill="#bfc0c0" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Redis key</text>
+<rect x="327" y="368" width="14" height="10" rx="2" fill="rgba(191,192,192,0.10)" stroke="#949eb2" stroke-width="1"/>
+<text x="347" y="376" fill="#bfc0c0" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Bridge</text>
+<rect x="407" y="368" width="14" height="10" rx="2" fill="rgba(245,245,245,0.05)" stroke="#bfc0c0" stroke-width="1" stroke-dasharray="3,2"/>
+<text x="427" y="376" fill="#bfc0c0" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Optional: needs the Query Engine</text>
+    </svg>
+    </div>
+  </div>
+</body>
+</html>

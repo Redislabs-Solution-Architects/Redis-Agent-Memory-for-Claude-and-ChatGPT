@@ -10,6 +10,7 @@
 //   <prefix>graph:{<scope>}:out:<id>       set    "<relation>|<target id>" (active)
 //   <prefix>graph:{<scope>}:in:<id>        set    "<relation>|<source id>" (active)
 //   <prefix>graph:{<scope>}:link:<s>|<r>|<t> hash  weight, provenance, createdAt, invalidatedAt
+//   <prefix>graph:{<scope>}:links:<id>     set    link hash keys touching the concept (history)
 //   <prefix>graph:{<scope>}:ontology       string JSON ontology
 // Invalidated links stay as history in their hash; only the active sets change.
 import { createHash } from "node:crypto";
@@ -54,7 +55,7 @@ function typeOf(labels: string[]): string[] { return labels.filter(label => labe
 function words(text: string): string[] { return text.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "").split(/[^a-z0-9]+/).filter(word => word.length > 1); }
 
 // Assert or invalidate one link atomically. KEYS: link hash, out set, in set,
-// source concept, target concept. ARGV: action, out member, in member, now,
+// source concept, target concept, source history set, target history set. ARGV: action, out member, in member, now,
 // weight, provenance. Returns 0 when a concept is missing, 1 on change, 2 when
 // nothing changed.
 const linkScript = `
@@ -62,6 +63,8 @@ if redis.call('EXISTS', KEYS[4]) == 0 or redis.call('EXISTS', KEYS[5]) == 0 then
 if ARGV[1] == 'assert' then
   local added = redis.call('SADD', KEYS[2], ARGV[2])
   redis.call('SADD', KEYS[3], ARGV[3])
+  redis.call('SADD', KEYS[6], KEYS[1])
+  redis.call('SADD', KEYS[7], KEYS[1])
   if added == 1 then
     redis.call('HSET', KEYS[1], 'weight', ARGV[5], 'provenance', ARGV[6], 'createdAt', ARGV[4])
     redis.call('HDEL', KEYS[1], 'invalidatedAt')
@@ -160,9 +163,9 @@ export class ConceptGraph {
     if (source.id === target.id) throw new Error("A concept cannot link to itself");
     if (!input.invalidate) this.checkLink(await this.ontology(scope), input.relation, source, target);
     const base = this.base(scope);
-    const changed = await this.redis.sendCommand(["EVAL", linkScript, "5",
+    const changed = await this.redis.sendCommand(["EVAL", linkScript, "7",
       `${base}link:${source.id}|${input.relation}|${target.id}`, `${base}out:${source.id}`, `${base}in:${target.id}`,
-      this.conceptKey(scope, source.id), this.conceptKey(scope, target.id),
+      this.conceptKey(scope, source.id), this.conceptKey(scope, target.id), `${base}links:${source.id}`, `${base}links:${target.id}`,
       input.invalidate ? "invalidate" : "assert", `${input.relation}|${target.id}`, `${input.relation}|${source.id}`,
       this.now().toISOString(), String(input.weight ?? 1), input.provenance ?? "user"]);
     if (Number(changed) === 0) throw new Error("A concept was removed while linking");
@@ -216,22 +219,22 @@ export class ConceptGraph {
     if (!concept) return null;
     const base = this.base(scope);
     const found: Link[] = [];
-    let cursor = "0";
-    do {
-      const reply = await this.redis.sendCommand(["SCAN", cursor, "MATCH", `${base}link:*${concept.id}*`, "COUNT", "500"]) as [string, string[]];
-      cursor = String(reply[0]);
-      for (const key of reply[1].map(String)) {
-        const [source, relation, target] = key.slice(`${base}link:`.length).split("|");
-        if (source !== concept.id && target !== concept.id) continue;
-        const fields = await this.redis.sendCommand(["HGETALL", key]);
-        const record = Array.isArray(fields) ? Object.fromEntries(Array.from({ length: fields.length / 2 }, (_, i) => [String(fields[2 * i]), String(fields[2 * i + 1])])) : fields as Record<string, string>;
-        const [from, to] = await Promise.all([this.conceptById(scope, source), this.conceptById(scope, target)]);
-        found.push({ source: from?.name ?? source, relation: relation as Relation, target: to?.name ?? target, weight: Number(record.weight ?? 1),
-          provenance: record.provenance, createdAt: record.createdAt, ...(record.invalidatedAt ? { invalidatedAt: record.invalidatedAt } : {}) });
-      }
-    } while (cursor !== "0" && found.length < 200);
+    // A per-concept set of link keys, so history needs no keyspace SCAN (and the
+    // bridge's Redis user needs no SCAN permission).
+    const members = await this.redis.sendCommand(["SMEMBERS", `${base}links:${concept.id}`]);
+    for (const key of (Array.isArray(members) ? members : []).map(String).sort().slice(0, 200)) {
+      const [source, relation, target] = key.slice(`${base}link:`.length).split("|");
+      const fields = await this.redis.sendCommand(["HGETALL", key]);
+      const record = Array.isArray(fields) ? Object.fromEntries(Array.from({ length: fields.length / 2 }, (_, i) => [String(fields[2 * i]), String(fields[2 * i + 1])])) : fields as Record<string, string>;
+      const [from, to] = await Promise.all([this.conceptById(scope, source), this.conceptById(scope, target)]);
+      found.push({ source: from?.name ?? source, relation: relation as Relation, target: to?.name ?? target, weight: Number(record.weight ?? 1),
+        provenance: record.provenance, createdAt: record.createdAt, ...(record.invalidatedAt ? { invalidatedAt: record.invalidatedAt } : {}) });
+    }
     return found.sort((left, right) => (left.createdAt ?? "").localeCompare(right.createdAt ?? ""));
   }
+
+  /** Which search the graph uses on this database: the Query Engine index or the bounded word match. */
+  async searchMode(): Promise<"index" | "word-match"> { return await this.ensureIndex() ? "index" : "word-match"; }
 
   private async ensureIndex(): Promise<boolean> {
     if (this.searchIndex !== undefined) return this.searchIndex;
@@ -246,7 +249,11 @@ export class ConceptGraph {
         await this.redis.sendCommand(["FT.CREATE", index, "ON", "HASH", "PREFIX", "1", `${this.prefix}graph:`, "SCHEMA",
           "name", "TEXT", "WEIGHT", "3", "definition", "TEXT", "labels", "TEXT", "scope", "TAG"]);
         this.searchIndex = true;
-      } catch { this.searchIndex = false; }
+      } catch (createError) {
+        // Typically a Redis user without @search or the index prefix: search still works, unindexed.
+        console.error(`Redis graph: concept index unavailable (${createError instanceof Error ? createError.message.split("\n")[0].slice(0, 120) : "error"}); using word match.`);
+        this.searchIndex = false;
+      }
     }
     return this.searchIndex;
   }
