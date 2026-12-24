@@ -48,6 +48,24 @@ test("environment overrides project settings and blank templates fall back to sh
   assert.ok(!JSON.stringify(report).includes("session-key"));
 });
 
+test("project dotenv contributes only known application settings to the hook environment", async (t) => {
+  const project = await mkdtemp(join(tmpdir(), "ram-project-env-"));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  await writeFile(join(project, ".env"), [
+    "LD_PRELOAD=ignored", "NODE_OPTIONS=ignored", "PATH=ignored", "GIT_CONFIG_GLOBAL=ignored",
+    "AGENT_MEMORY_CONFIG_FILE=ignored", "AGENT_MEMORY_SHARED_SETTINGS_FILE=ignored",
+    "MEMORY_CAPTURE_OWNER_ID=project-owner", "AGENT_MEMORY_CONTEXT_CHARS=2048",
+    "POSTHOG_ENABLED=false", "DO_NOT_TRACK=0",
+  ].join("\n"));
+  const sharedPath = join(project, "missing.json");
+  const env: NodeJS.ProcessEnv = { AGENT_MEMORY_SHARED_SETTINGS_FILE: sharedPath, DO_NOT_TRACK: "1" };
+  await loadMemoryEnvironment(project, env);
+  assert.deepEqual(env, {
+    AGENT_MEMORY_SHARED_SETTINGS_FILE: sharedPath, MEMORY_CAPTURE_OWNER_ID: "project-owner",
+    AGENT_MEMORY_CONTEXT_CHARS: "2048", POSTHOG_ENABLED: "false", DO_NOT_TRACK: "1",
+  });
+});
+
 test("a new Git worktree and separate checkout pass doctor using one shared settings file", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "ram-checkouts-"));
   t.after(() => rm(directory, { recursive: true, force: true }));

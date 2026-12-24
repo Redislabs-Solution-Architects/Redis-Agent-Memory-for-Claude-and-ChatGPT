@@ -5,7 +5,7 @@ import { checkMarker, queueCheck, verifyCheck } from "./memory-check.js";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { ImportWatcher } from "./import-watch.js";
@@ -26,7 +26,7 @@ import {
 import { loadMemoryEnvironment, shareProjectSettings } from "./shared-settings.js";
 import { defaultOwnerId } from "./identity.js";
 import { loadProjectGuardrails, guardrailInstructions, sanitizeMemory } from "./privacy.js";
-import { recallNamespaces } from "./project-identity.js";
+import { gitProjectRoot, recallNamespaces } from "./project-identity.js";
 import { recallPrompt, type PromptSearch } from "./prompt-recall.js";
 import { namespaceResolver } from "./namespace-resolver.js";
 import { codexCaptureEvents, claudeCaptureEvents } from "./hook-observations.js";
@@ -50,9 +50,7 @@ function option(name: string): string | undefined {
   if (index >= 0 && (!value || value.startsWith("--"))) throw new Error(`${name} requires a value`);
   return value;
 }
-let inferredRoot = process.cwd();
-try { inferredRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]}).trim(); } catch {}
-const projectRoot = resolve(option("--project") ?? process.env.MEMORY_CAPTURE_PROJECT_ROOT ?? inferredRoot);
+const projectRoot = resolve(option("--project") ?? process.env.MEMORY_CAPTURE_PROJECT_ROOT ?? gitProjectRoot(process.cwd()));
 const queue = join(projectRoot, ".memory-capture", "queue");
 const diagnostics = join(projectRoot, ".memory-capture", "diagnostics");
 let environment: Awaited<ReturnType<typeof loadMemoryEnvironment>>;
