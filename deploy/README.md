@@ -68,8 +68,10 @@ file into chat, a pull request or a terminal transcript.
   other projects. This can affect other worktrees and will refuse to replace
   conflicting shared settings.
 
-Restart the local client after changing settings. Each nonempty process variable
-takes precedence over the project file, which takes precedence over shared settings.
+Restart the local client after changing settings. Review and approve the checkout,
+URL and store ID in the plugin setup workflow before enabling automatic capture.
+Keep the URL, store ID and key together in one [connection profile](../docs/automatic-saving-operations.md).
+A partial project file cannot redirect a key from shared settings.
 Check for stale owner or namespace settings when switching stores. For shared
 recall, match the effective [owner and namespace](../docs/handoff-workflow.md#scope-compatibility)
 across both clients. These filters organize records. Service permissions control access.

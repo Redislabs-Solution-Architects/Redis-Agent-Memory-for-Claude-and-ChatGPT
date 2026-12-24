@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "redis-agent-memory",
   "display_name": "Redis Agent Memory",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Recall project context, record session events, and save agent handoff checkpoints in Redis Agent Memory.",
   "author": {
     "name": "Albert Wong",

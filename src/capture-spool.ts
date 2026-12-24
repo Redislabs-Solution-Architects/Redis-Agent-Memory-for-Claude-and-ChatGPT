@@ -1,7 +1,7 @@
 import { isAllowedMemoryEndpoint } from "./endpoint.js";
 import * as spool from "./spool-fs.js";
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readdir, realpath, rename } from "node:fs/promises";
+import { lstat, readdir, realpath, rename } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 

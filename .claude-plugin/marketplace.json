@@ -11,7 +11,7 @@
       "name": "redis-agent-memory",
       "source": "./plugins/redis-agent-memory-claude",
       "description": "Recall project context and save progress with Redis Agent Memory.",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "category": "productivity"
     }
   ]

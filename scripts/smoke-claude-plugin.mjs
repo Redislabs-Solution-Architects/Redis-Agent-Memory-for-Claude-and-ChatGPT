@@ -74,6 +74,7 @@ try {
   await writeFile(calls, "");
   env.NODE_OPTIONS = '--import=' + pathToFileURL(mock).href;
   Object.assign(env, { TEST_CALLS: calls, TEST_DATABASE: join(directory, "memory-db.json"), TEST_STORE_ID: "smoke" });
+  const settings = join(env.CLAUDE_PLUGIN_DATA, "connection.json");
   const savedSettings = JSON.parse(await readFile(settings, "utf8"));
   await writeFile(settings, JSON.stringify({ ...savedSettings, AGENT_MEMORY_STORE_ID: "different-store" }));
   hook("UserPromptSubmit", { prompt: "Skip capture after a destination change" });
@@ -103,9 +104,10 @@ try {
   delete env.TEST_MODE;
   await writeFile(settings, JSON.stringify({ ...savedSettings, AGENT_MEMORY_STORE_ID: "other" }));
   env.TEST_STORE_ID = "other";
+  const beforeSwitch = await readFile(calls, "utf8");
   hook("SessionStart", {}, true);
   assert.deepEqual(await queued(), entries);
-  assert.doesNotMatch(await readFile(calls, "utf8"), /create_long_term_memories/);
+  assert.equal(await readFile(calls, "utf8"), beforeSwitch, "An unapproved destination must receive no requests");
   await writeFile(settings, JSON.stringify(savedSettings));
   env.TEST_STORE_ID = "smoke";
   const started = hook("SessionStart", {}, true);

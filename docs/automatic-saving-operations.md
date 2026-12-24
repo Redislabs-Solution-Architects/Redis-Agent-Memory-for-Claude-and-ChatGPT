@@ -4,7 +4,7 @@
 
 For capture/delivery timestamps, scoped recall evidence, troubleshooting, and a cross-client marker check, see [Memory diagnostics](memory-diagnostics.md).
 
-The capture handler runs locally with Node.js 20.12+ and requires approval for the current checkout, HTTPS URL, and store ID. Use `ram-capture configure --project PATH` to review the destination, then repeat it with `--approve-url URL --approve-store ID`. It calls the Redis Agent Memory data-plane API directly through the official SDK; registering the optional stdio bridge or a native MCP connector is not required.
+The capture handler runs locally with Node.js 20.12+ and requires approval for the current checkout, service URL (HTTPS or HTTP on loopback), and store ID. Use `ram-capture configure --project PATH` to review the destination, then repeat it with `--approve-url URL --approve-store ID`. It calls the Redis Agent Memory data-plane API directly through the official SDK; registering the optional stdio bridge or a native MCP connector is not required.
 
 The owner defaults to a hash of the OS account and hostname, the namespace defaults to a hash of the canonical Git remote identity (with local fallbacks; see [identity and migration rules](automatic-capture.md#automatic-repository-identity-and-compatibility)), sessions derive from each client conversation, and memory IDs are generated automatically. Set `AGENT_MEMORY_OWNER_ID` in the private `.env` only when the same identity must be shared across computers.
 

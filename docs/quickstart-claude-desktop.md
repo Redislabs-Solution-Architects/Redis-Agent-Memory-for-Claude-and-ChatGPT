@@ -6,6 +6,10 @@
 Use the Agent Memory service URL, store ID and agent key. A Redis database URL alone
 cannot connect the plugin. If you already have those three values, continue below.
 
+For automatic capture in v0.3.0, run the setup skill in each checkout and review
+the displayed path, URL and store ID before approving. Repeat after changing
+destinations. [Upgrade and retry guidance](../README.md#upgrading-to-030)
+
 Use **Add marketplace** as the default installation option in Claude Desktop. The Redis Agent Memory plugin helps Claude recall project context, record important progress, and save handoff checkpoints. Configured local Claude Code projects automatically save submitted prompts and available final responses. Ordinary Desktop Chat uses model-directed saving. The plugin's local memory server runs in Cowork and Claude Code; for ordinary Desktop Chat, use the [MCPB extension option](#alternative-mcpb-extension-for-desktop-chat).
 
 ## 1. Install through Add marketplace (default)

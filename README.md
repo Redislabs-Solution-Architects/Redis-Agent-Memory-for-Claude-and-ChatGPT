@@ -12,6 +12,19 @@ For capture/delivery timestamps, scoped recall evidence, troubleshooting, and a 
 
 For contributors and coding assistants, the [project SDLC artifacts](docs/ai-native-sdlc/README.md) capture the current intent, architecture, development plan, verification, review, release, and maintenance practices. Start with [CLAUDE.md](CLAUDE.md) for repository commands and conventions.
 
+## Upgrading to 0.3.0
+
+**Review each checkout before resuming automatic capture.** Run the plugin's
+setup workflow again and confirm the project, service URL and store ID. A new
+checkout or destination needs separate approval. Keep the agent key private.
+For an older source-installed Claude Desktop bridge, rerun
+`npm run capture:install:claude-desktop` and restart the app.
+
+Back up any pending `.memory-capture/queue/` data before upgrading. The new
+private queue ignores checkout-local files. See [queue recovery](docs/automatic-capture.md)
+and [connection profiles](docs/automatic-saving-operations.md) before retrying.
+If you operate the optional graph, [update its Redis permissions](docs/recall-features.md).
+
 ## When to use it
 
 - Continue a project in a new chat without restating earlier decisions.

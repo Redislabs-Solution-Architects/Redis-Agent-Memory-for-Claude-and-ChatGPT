@@ -1,6 +1,6 @@
 {
   "name": "redis-agent-memory-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Shared Redis Agent Memory bridge for Claude Code and Codex",

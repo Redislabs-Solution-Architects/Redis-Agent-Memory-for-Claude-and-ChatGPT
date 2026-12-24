@@ -68,7 +68,7 @@ function safely<T extends Record<string, unknown>>(
 
 export function createServer(gateway: MemoryGateway, guardrails: Guardrails = {}, telemetry = new Telemetry("mcp"), features: Features = projectFeatures()): McpServer {
   const server = new McpServer(
-    { name: "redis-agent-memory", version: "0.2.0" },
+    { name: "redis-agent-memory", version: "0.3.0" },
     {
       instructions:
         "Best-effort memory workflow: this server cannot observe messages unless you call its tools. "
