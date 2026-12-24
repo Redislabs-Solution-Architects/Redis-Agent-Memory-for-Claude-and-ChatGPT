@@ -20,7 +20,7 @@ node dist/src/capture-cli.js check --client codex --project /path/to/project
 | --- | --- |
 | `lastCapture` | Timestamp and chunk count for the last successful local enqueue in this source/scope; not a remote write |
 | `lastDelivery` | Timestamp and count of the last batch acknowledged by Redis for this source/scope; later failures do not erase that timestamp |
-| `pending` | Number of queue files awaiting delivery, across **all** clients and scopes in this project; not a memory count |
+| `pending` | Number of queue files awaiting delivery, across **all** clients and scopes for this checkout and destination; not a memory count |
 | `promptRecall`, `startupRecall` | Latest observation for each hook, including timestamp, scope, and source |
 | `recall.attempted` | Whether the search was invoked; a configuration or connection failure can be unavailable without an attempt |
 | `recall.outcome` | `disabled`, `empty`, `returned`, or `unavailable`; empty is an executed search with zero returned records |
@@ -32,7 +32,7 @@ node dist/src/capture-cli.js check --client codex --project /path/to/project
 
 IDs describe returned results, including records omitted by the context budget; they do not establish that every record was emitted. The CLI cannot observe host acceptance of hook output, and **does not claim actual model use**. `modelUse` remains `unknown`. Inspect the host's hook/context trace where supported for evidence of acceptance; an assistant repeating the marker is only an additional observation, not proof that every future answer uses saved memory.
 
-Diagnostics keep only the latest record per event type, source, and scope under private, ignored `.memory-capture/diagnostics/`. They contain no conversation text, search queries, returned memory text, raw errors, or authorization headers. Owner/namespace and safe memory IDs are operational metadata; do not put secrets into identifiers. Queue files separately contain redacted conversation text and retain their existing privacy policy. If diagnostic persistence fails, a warning says observations may be stale or unknown.
+Diagnostics keep only the latest record per event type, source, and scope in the private `diagnostics/` directory beside the host queue. They contain no conversation text, search queries, returned memory text, raw errors, or authorization headers. Owner/namespace and safe memory IDs are operational metadata; do not put secrets into identifiers. Queue files separately contain redacted conversation text and retain their existing privacy policy. If diagnostic persistence fails, a warning says observations may be stale or unknown.
 
 ## Repeatable marker check
 

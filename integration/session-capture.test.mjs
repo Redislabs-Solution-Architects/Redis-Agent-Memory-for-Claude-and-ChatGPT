@@ -3,13 +3,14 @@ import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { AgentMemory } from "@redis-iris/agent-memory";
 import { MemoryGateway } from "../dist/src/memory.js";
 import { namespaceResolver } from "../dist/src/namespace-resolver.js";
 import { captureConfigSchema, scope } from "../dist/src/capture.js";
+import { captureSpool } from "../dist/src/capture-spool.js";
 import { loadMemoryEnvironment } from "../dist/src/shared-settings.js";
 
 test("packaged capture: scoped session delivery, compatibility, and extraction verification", { timeout: 600000 }, async t => {
@@ -18,6 +19,8 @@ test("packaged capture: scoped session delivery, compatibility, and extraction v
   const run = randomUUID();
   const config = captureConfigSchema.parse({ ownerId: `e2e-${run}`, namespace: "capture-session-e2e", sessionId: `task-${run}`, promptRecall: false, recallLimit: 0 });
   const directory = await mkdtemp(join(tmpdir(), "ram-live-session-"));
+  const { queue } = await captureSpool(directory, process.env.AGENT_MEMORY_BASE_URL, process.env.AGENT_MEMORY_STORE_ID);
+  t.after(() => rm(dirname(dirname(queue)), { recursive: true, force: true }));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, ".memory-capture.json"), JSON.stringify(config));
   const sessionId = scope(config, directory, "claude", { hook_event_name: "Stop", session_id: run }).session;
@@ -72,7 +75,7 @@ test("packaged capture: scoped session delivery, compatibility, and extraction v
   assert.deepEqual(session.events.map(event => event.metadata.source), ["claude", "claude", "codex", "codex"]);
   assert.equal(new Set(session.events.map(event => event.metadata.captureId)).size, 4);
   // An empty queue proves the service acknowledged every compatibility write.
-  const queued = (await readdir(join(directory, ".memory-capture", "queue")).catch(() => [])).filter(name => name.endsWith(".json"));
+  const queued = (await readdir(queue)).filter(name => name.endsWith(".json"));
   assert.equal(queued.length, 0, "Every captured turn must be acknowledged; none may remain queued");
   // Acknowledged direct writes become searchable once indexed, so poll as the lifecycle test does.
   const searchable = Date.now() + 60000;

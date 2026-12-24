@@ -3,10 +3,11 @@ import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { zipSync, strToU8 } from "fflate";
 import { enqueueImport, planChatGptImport, planClaudeImport } from "../src/claude-import.js";
+import { captureSpool } from "../src/capture-spool.js";
 
 const options = { ownerId: "test-owner", namespace: "test-project" };
 
@@ -104,6 +105,7 @@ test("CLI previews by default and preserves write attempts for retry", async () 
   const input = join(project, "memories.md");
   const cli = fileURLToPath(new URL("../src/capture-cli.js", import.meta.url));
   const environment: NodeJS.ProcessEnv = { ...process.env, AGENT_MEMORY_SHARED_SETTINGS_FILE: join(project, "missing-shared.json") };
+  const { queue } = await captureSpool(project, undefined, undefined);
   delete environment.AGENT_MEMORY_API_KEY;
   delete environment.AGENT_MEMORY_BASE_URL;
   delete environment.AGENT_MEMORY_STORE_ID;
@@ -123,7 +125,7 @@ test("CLI previews by default and preserves write attempts for retry", async () 
       assert.equal(write.status, 1);
       assert.match(write.stderr, /credentials are not configured/);
     }
-    const queued = (await readdir(join(project, ".memory-capture", "queue"))).filter((name) => name.endsWith(".json"));
+    const queued = (await readdir(queue)).filter((name) => name.endsWith(".json"));
     assert.equal(queued.length, 1);
 
     const flush = spawnSync(process.execPath, [cli, "flush", "--project", project], {
@@ -132,6 +134,7 @@ test("CLI previews by default and preserves write attempts for retry", async () 
     assert.equal(flush.status, 1);
     assert.doesNotMatch(flush.stderr, /\.memory-capture\.json/);
   } finally {
+    await rm(dirname(dirname(queue)), { recursive: true, force: true });
     await rm(project, { recursive: true, force: true });
   }
 });

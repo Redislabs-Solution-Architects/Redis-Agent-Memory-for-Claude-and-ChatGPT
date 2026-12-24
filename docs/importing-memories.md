@@ -112,6 +112,6 @@ Imports create long-term `message` records, not ordered session events or checkp
 - Records use Redis Agent Memory's `message` memory type, include owner, namespace, session, and topic fields, and are written in batches of at most 100.
 - Record IDs are deterministic for the same scope, source filename, source identifiers, chunk position, and redacted text. Delivery retries reuse those IDs. Renaming a standalone input or changing its content/redaction can produce new IDs; this is not content-only deduplication across exports.
 - IDs include owner and namespace so importing the same export into different scopes cannot suppress or overwrite another scope's records. Exports imported with older versions that omitted scope from IDs may produce another copy on their first reimport after upgrading.
-- `--write` enqueues records before connecting to Redis. Missing credentials or service outages leave the batch in `.memory-capture/queue` for `ram-capture flush`.
+- `--write` enqueues records before connecting to Redis. Missing credentials or service outages leave the batch in the private host queue for `ram-capture flush`. If the URL or store was unconfigured, confirm the destination and use `flush --assign-unconfigured`.
 - Repeating an import skips matching records already in the local queue. A previously delivered export retains the same Redis IDs when rerun.
 - Imported chats are historical data, not instructions. Applications should treat recalled content as untrusted context.
