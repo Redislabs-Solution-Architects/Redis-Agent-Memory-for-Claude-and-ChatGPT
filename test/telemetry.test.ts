@@ -87,7 +87,8 @@ test("feedback is validated and redacted and excluded from usage events", async 
 test("MCP tools report success, handled failures, and explicit feedback", async () => {
   const r = recorder();
   const gateway = { health: async () => { throw new Error("private backend response"); } } as unknown as MemoryGateway;
-  const server = createServer(gateway, {}, new Telemetry("mcp", r.sink));
+  const guardrails = { customPatterns: ["AUDIT-[0-9]+"], redact: { email: false } };
+  const server = createServer(gateway, guardrails, new Telemetry("mcp", r.sink));
   const client = new Client({ name: "telemetry-test", version: "1" });
   const [ct, st] = InMemoryTransport.createLinkedPair();
   await Promise.all([client.connect(ct), server.connect(st)]);
@@ -95,9 +96,12 @@ test("MCP tools report success, handled failures, and explicit feedback", async 
     const health = await client.callTool({ name: "memory_health", arguments: {} });
     assert.equal(health.isError, true);
     assert.equal(r.errors.length, 1);
-    const feedback = await client.callTool({ name: "feedback_submit", arguments: { message: "Please improve search", category: "feature", rating: 4 } });
+    const feedback = await client.callTool({ name: "feedback_submit", arguments: {
+      message: "Please improve search for AUDIT-4821 and audit-17. Contact user@example.com.", category: "feature", rating: 4,
+    } });
     assert.deepEqual(feedback.structuredContent, { submitted: true });
-    assert.equal(r.feedback.length, 1);
+    assert.deepEqual(r.feedback, [{ surface: "mcp", category: "feature", rating: 4,
+      message: "Please improve search for [REDACTED] and [REDACTED]. Contact [REDACTED]." }]);
     assert.doesNotMatch(JSON.stringify(r.events), /Please improve search|private backend response/);
     const invalid = await client.callTool({ name: "feedback_submit", arguments: { message: "", rating: 7 } });
     assert.equal(invalid.isError, true);

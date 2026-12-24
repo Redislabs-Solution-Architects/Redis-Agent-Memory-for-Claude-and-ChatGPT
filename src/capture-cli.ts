@@ -76,18 +76,6 @@ function dateOption(name: string): Date | undefined {
   return date;
 }
 async function main() {
-  if (mode === "feedback") {
-    let message = "";
-    for await (const chunk of process.stdin) {
-      message += chunk;
-      if (message.length > 4000) throw new Error("Feedback must be at most 4000 characters.");
-    }
-    const rating = option("--rating");
-    const feedback = feedbackSchema.parse({ message, category: option("--category"),
-      rating: rating === undefined ? undefined : Number(rating) });
-    output(await telemetry.submitFeedback(feedback));
-    return;
-  }
   if (mode === "share-settings") {
     output(await shareProjectSettings(projectRoot, process.env, process.argv.includes("--replace")));
     return;
@@ -200,6 +188,18 @@ async function main() {
       diagnostics: { state: "unavailable", connection: "not-tested", recovery: "Fix .memory-capture.json and its guardrails before checking effective scope." },
       issues: ["Invalid .memory-capture.json or memory guardrails"] });
     process.exitCode = 1;
+    return;
+  }
+  if (mode === "feedback") {
+    let message = "";
+    for await (const chunk of process.stdin) {
+      message += chunk;
+      if (message.length > 4000) throw new Error("Feedback must be at most 4000 characters.");
+    }
+    const rating = option("--rating");
+    const feedback = feedbackSchema.parse({ message, category: option("--category"),
+      rating: rating === undefined ? undefined : Number(rating) });
+    output(await telemetry.submitFeedback(feedback, guardrails));
     return;
   }
   async function queueDepth() {
