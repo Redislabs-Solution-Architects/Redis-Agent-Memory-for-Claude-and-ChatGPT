@@ -58,7 +58,7 @@ Export formats are provider-owned and may change. The importer validates recogni
 
 ## Automatically import downloaded exports
 
-The watcher monitors a dedicated folder with `claude/` and `chatgpt/` subfolders. It creates those subfolders when started. Download your exports yourself, then place each file in its provider's subfolder. It does not sign in to either provider or fetch account history.
+The watcher monitors a dedicated folder with `claude/` and `chatgpt/` subfolders. Use a real directory for the watched folder. The watcher creates missing provider folders and skips any provider folder that is a symlink. Download your exports yourself, then place each file in its provider's subfolder. It does not sign in to either provider or fetch account history.
 
 First preview file counts without queueing records or writing to Redis:
 

@@ -24,6 +24,31 @@ const chatgpt = JSON.stringify([{ id: "gpt-chat", title: "History", mapping: {
   first: { message: { id: "gpt-message", author: { role: "user" }, content: { parts: ["Remember this"] } } },
 } }]);
 
+test("linked provider folders are ignored in preview and write mode", async () => {
+  for (const provider of ["claude", "chatgpt"] as const) {
+    await fixture(async options => {
+      const outside = join(options.directory, "..", "outside");
+      await mkdir(outside);
+      await writeFile(join(outside, "note.txt"), "Synthetic note outside the import root");
+      const folder = join(options.directory, provider);
+      await rm(folder, { recursive: true });
+      await symlink(outside, folder, process.platform === "win32" ? "junction" : "dir");
+
+      const watcher = new ImportWatcher();
+      assert.deepEqual(await watcher.scan({ ...options, write: false }), []);
+      assert.deepEqual(await watcher.scan(options), []);
+      await assert.rejects(readdir(options.queue), { code: "ENOENT" });
+      await assert.rejects(readdir(options.stateDirectory), { code: "ENOENT" });
+
+      const sibling = provider === "claude" ? "chatgpt" : "claude";
+      await writeFile(join(options.directory, sibling, "export.txt"), "Authorized note");
+      assert.deepEqual(await watcher.scan(options), [
+        { provider: sibling, file: "export.txt", status: "queued", records: 1, enqueued: 1 },
+      ]);
+    });
+  }
+});
+
 test("watcher imports both providers, redacts, and remembers queued files across restarts", async () => {
   await fixture(async options => {
     await writeFile(join(options.directory, "claude", "history.json"), claude("password: topsecret"));

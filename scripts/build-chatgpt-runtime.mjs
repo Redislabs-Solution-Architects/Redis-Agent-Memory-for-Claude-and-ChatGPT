@@ -5,7 +5,8 @@ import { build } from "esbuild";
 
 const root = resolve(import.meta.dirname, "..");
 const directory = join(root, "plugins/redis-agent-memory/server");
-for (const [entry, name] of [["index.ts", "index.js"], ["capture-cli.ts", "capture-cli.js"]]) {
+for (const [entry, name] of [["index.ts", "index.js"], ["capture-cli.ts", "capture-cli.js"],
+  ["import-watch-worker.mts", "import-watch-worker.mjs"]]) {
   const output = join(directory, name);
   const result = await build({ entryPoints: [join(root, "src", entry)], outfile: output,
     bundle: true,
