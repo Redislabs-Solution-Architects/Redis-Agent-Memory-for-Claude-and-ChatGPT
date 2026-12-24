@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureConfigSchema, enqueue, flush, makeEntry, pendingCount, scope, type CapturedMemory, type CaptureTransport } from "../src/capture.js";
@@ -103,7 +103,6 @@ test("capture and queue sanitize sensitive content before persistence and retry 
     const path = await enqueue(directory, legacy);
     assert(!(await readFile(path, "utf8")).includes("hunter2"));
     // Simulate a file queued by a previous release, which bypassed enqueue filtering.
-    const { writeFile } = await import("node:fs/promises");
     await writeFile(path, JSON.stringify(legacy));
     await flush(directory, client(async memories => {
       assert(!JSON.stringify(memories).includes("hunter2"));
@@ -134,4 +133,47 @@ test("project guardrails survive queue persistence and apply stricter rules at r
     const result = await flush(directory, client(async () => {throw new Error("Disabled role uploaded");}), [], disabled.guardrails);
     assert.deepEqual(result, {sent: 0, pending: 0});
   } finally { await rm(directory, {recursive: true, force: true}); }
+});
+
+test("spool operations reject redirected directories before queue access", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ram-spool-"));
+  const state = join(root, ".memory-capture");
+  const queue = join(state, "queue");
+  const other = join(root, "other", ".memory-capture");
+  const otherQueue = join(other, "queue");
+  const pending = join(otherQueue, "pending.json");
+  try {
+    await mkdir(otherQueue, { recursive: true });
+    await writeFile(pending, "keep this entry");
+    const entry = makeEntry(config, root, "codex", input)!;
+    for (const [redirected, target] of [[state, other], [queue, otherQueue]]) {
+      if (redirected === queue) await mkdir(state);
+      await symlink(target, redirected, "junction");
+      await assert.rejects(pendingCount(queue), /Unsafe capture spool path/);
+      await assert.rejects(enqueue(queue, entry), /Unsafe capture spool path/);
+      await assert.rejects(flush(queue, client(async () => assert.fail("unexpected delivery"))), /Unsafe capture spool path/);
+      assert.deepEqual(await readdir(otherQueue), ["pending.json"]);
+      assert.equal(await readFile(pending, "utf8"), "keep this entry");
+      await rm(redirected);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("flush accepts only regular single-link queue entries", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ram-spool-entry-"));
+  const queue = join(root, ".memory-capture", "queue");
+  const original = join(root, "original");
+  const record = join(queue, "pending.json");
+  try {
+    await mkdir(queue, { recursive: true });
+    const contents = JSON.stringify(makeEntry(config, root, "codex", input));
+    await writeFile(original, contents);
+    for (const createLink of [() => symlink(original, record, "file"), () => link(original, record)]) {
+      await createLink();
+      await assert.rejects(flush(queue, client(async () => assert.fail("unexpected delivery"))), /Unsafe capture spool path/);
+      assert.equal(await readFile(original, "utf8"), contents);
+      assert.equal(await pendingCount(queue), 1);
+      await rm(record);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

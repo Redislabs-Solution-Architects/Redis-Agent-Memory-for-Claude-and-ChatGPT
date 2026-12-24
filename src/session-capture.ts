@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { readFile, rename, unlink, writeFile } from "./spool-fs.js";
 import { join } from "node:path";
 import type { AddSessionEventRequestContent, GetSessionMemoryResponseContent, SessionEvent } from "@redis-iris/agent-memory/models";
 import { sanitizeCapturedText, sanitizeMemory, type Guardrails } from "./privacy.js";

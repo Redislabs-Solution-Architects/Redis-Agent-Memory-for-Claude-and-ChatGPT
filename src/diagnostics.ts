@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "./spool-fs.js";
 import { join } from "node:path";
 import * as z from "zod/v4";
 import { redactSensitiveText } from "./privacy.js";
@@ -29,7 +29,7 @@ export async function recordDiagnostic(directory: string, scope: DiagnosticScope
   kind: Record["kind"], detail: Pick<Record, "count" | "recall" | "reason"> = {}): Promise<void> {
   try {
     const record = recordSchema.parse({ at: new Date().toISOString(), ...scope, kind, ...detail });
-    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await mkdir(directory);
     const destination = path(directory, scope, kind);
     const temporary = `${destination}.${randomUUID()}.tmp`;
     await writeFile(temporary, JSON.stringify(record), { mode: 0o600, flag: "wx" });

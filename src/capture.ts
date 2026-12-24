@@ -1,6 +1,6 @@
 import { recordDiagnostic } from "./diagnostics.js";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, unlink, writeFile, open } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, unlink, writeFile, open } from "./spool-fs.js";
 import { dirname, join } from "node:path";
 import { redactSensitiveText, sanitizeMemory, sanitizeCapturedText, guardrailsSchema, roleAllowed, type Guardrails } from "./privacy.js";
 import { defaultOwnerId } from "./identity.js";
@@ -141,7 +141,7 @@ function capturedRoleAllowed(text: string, guardrails: Guardrails, policy?: Obse
 }
 
 export async function enqueue(directory: string, entry: QueueEntry, secrets: string[] = [], guardrails: Guardrails = {}): Promise<string> {
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await mkdir(directory);
   // Serialize only local enqueue commits, never network delivery. A durable
   // monotonic sequence orders same-millisecond and concurrent hook writes.
   const lockPath = join(directory, ".enqueue-lock");
@@ -194,7 +194,7 @@ export async function pendingCount(directory: string): Promise<number> {
 }
 
 export async function flush(directory: string, transport: CaptureTransport, secrets: string[] = [], guardrails: Guardrails = {}, policy?: ObservationConfig, options?: DeliveryOptions): Promise<{ sent: number; pending: number; busy?: boolean; sessionSent?: number; sessionReconciled?: number; checkpointSaved?: number; checkpointPending?: number }> {
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await mkdir(directory);
   const lockPath = join(directory, ".flush-lock");
   let lock;
   try {
@@ -224,7 +224,7 @@ export async function flush(directory: string, transport: CaptureTransport, secr
     const deferCheckpoint = async (entry: QueueEntry) => {
       if (entry.version === 2 && entry.checkpoint && options?.automaticCheckpoints !== false && options?.sessionCapture !== false && options?.enabled !== false) await queueCheckpoint(checkpointQueue, entry.checkpoint);
     };
-    await mkdir(receipts, { recursive: true, mode: 0o700 });
+    await mkdir(receipts);
     for (const name of (await readdir(directory)).filter(file => file.endsWith(".json")).sort()) {
       const path = join(directory, name);
       const entry = JSON.parse(await readFile(path, "utf8")) as QueueEntry;

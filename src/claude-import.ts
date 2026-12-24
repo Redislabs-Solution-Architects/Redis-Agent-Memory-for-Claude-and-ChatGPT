@@ -1,6 +1,7 @@
 import { redactSensitiveText, sanitizeMemory, roleAllowed, type Guardrails } from "./privacy.js";
 import { createHash } from "node:crypto";
-import { readFile, readdir, stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
+import { readFile as readSpoolFile, readdir } from "./spool-fs.js";
 import { basename, extname, join } from "node:path";
 import { unzipSync } from "fflate";
 import { enqueue, type CapturedMemory, type QueueEntry } from "./capture.js";
@@ -374,7 +375,7 @@ export async function enqueueImport(
     throw error;
   })) {
     if (!name.endsWith(".json")) continue;
-    const entry = JSON.parse(await readFile(join(directory, name), "utf8")) as QueueEntry;
+    const entry = JSON.parse(await readSpoolFile(join(directory, name), "utf8")) as QueueEntry;
     for (const memory of entry.memories ?? []) pendingIds.add(memory.id);
   }
   const fresh = records.filter((memory) => !pendingIds.has(memory.id));

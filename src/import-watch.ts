@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import * as spool from "./spool-fs.js";
 import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { enqueueImport, planChatGptImport, planClaudeImport, type ClaudeImportOptions, type ImportProvider } from "./claude-import.js";
@@ -34,7 +35,7 @@ export class ImportWatcher {
     const statePath = join(options.stateDirectory, `${scope}.json`);
     let completed: Record<string, true> = {};
     try {
-      const state = JSON.parse(await readFile(statePath, "utf8"));
+      const state = JSON.parse(await spool.readFile(statePath, "utf8"));
       if (state.version !== 1 || !state.completed || typeof state.completed !== "object" || Array.isArray(state.completed)
         || Object.values(state.completed).some(value => value !== true)) throw new Error("Invalid import watcher state");
       completed = state.completed;
@@ -74,12 +75,12 @@ export class ImportWatcher {
           const result = await enqueueImport(options.queue, plan.records, options.secrets, options.guardrails);
           // Persist only after durable queueing. Network outages are retried by flush.
           completed[fingerprint] = true;
-          await mkdir(options.stateDirectory, { recursive: true, mode: 0o700 });
+          await spool.mkdir(options.stateDirectory);
           const pending = `${statePath}.${randomUUID()}.tmp`;
           try {
-            await writeFile(pending, JSON.stringify({ version: 1, completed }), { mode: 0o600 });
-            await rename(pending, statePath);
-          } finally { await rm(pending, { force: true }); }
+            await spool.writeFile(pending, JSON.stringify({ version: 1, completed }), { mode: 0o600, flag: "wx" });
+            await spool.rename(pending, statePath);
+          } finally { await spool.unlink(pending).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; }); }
           events.push({ provider, file, status: "queued", records: plan.records.length, enqueued: result.enqueued });
         } catch {
           // Provider/parser errors may contain private conversation text.

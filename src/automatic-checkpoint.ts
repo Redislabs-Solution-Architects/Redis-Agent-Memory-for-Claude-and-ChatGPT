@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, unlink, writeFile } from "./spool-fs.js";
 import { join } from "node:path";
 import type { GetSessionMemoryResponseContent } from "@redis-iris/agent-memory/models";
 import { roleAllowed, sanitizeMemory, guardrailsSchema, type Guardrails } from "./privacy.js";
@@ -80,7 +80,7 @@ export async function persistAutomaticCheckpoint(store: CheckpointStore, plan: C
 }
 
 export async function queueCheckpoint(directory: string, plan: CheckpointPlan) {
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await mkdir(directory);
   const path = join(directory, `${hash([plan.ownerId, plan.namespace, plan.sessionId])}.json`);
   const temporary = `${path}.${randomUUID()}.tmp`;
   await writeFile(temporary, JSON.stringify(plan), { mode: 0o600, flag: "wx" });
