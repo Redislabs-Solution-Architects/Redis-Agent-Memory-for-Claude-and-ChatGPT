@@ -13,7 +13,7 @@ async function fixture(run: (options: WatchImportOptions) => Promise<void>) {
     await mkdir(join(root, "incoming", "claude"), { recursive: true });
     await mkdir(join(root, "incoming", "chatgpt"), { recursive: true });
     await run({ directory: join(root, "incoming"), stateDirectory: join(root, "state"),
-      queue: join(root, "queue"), ownerId: "test-owner", namespace: "test-project", write: true, settleMs: 0 });
+      queue: join(root, "queue"), destinationId: "test-store", ownerId: "test-owner", namespace: "test-project", write: true, settleMs: 0 });
   } finally { await rm(root, { recursive: true, force: true }); }
 }
 

@@ -79,22 +79,23 @@ export async function persistAutomaticCheckpoint(store: CheckpointStore, plan: C
   return { state: "saved" as const, id, canonicalId: canonicalCheckpointId(plan, plan.sessionId) };
 }
 
-export async function queueCheckpoint(directory: string, plan: CheckpointPlan) {
+export async function queueCheckpoint(directory: string, destinationId: string, plan: CheckpointPlan) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const path = join(directory, `${hash([plan.ownerId, plan.namespace, plan.sessionId])}.json`);
+  const path = join(directory, `${hash([destinationId, plan.ownerId, plan.namespace, plan.sessionId])}.json`);
   const temporary = `${path}.${randomUUID()}.tmp`;
-  await writeFile(temporary, JSON.stringify(plan), { mode: 0o600, flag: "wx" });
+  await writeFile(temporary, JSON.stringify({ ...plan, destinationId }), { mode: 0o600, flag: "wx" });
   await rename(temporary, path);
 }
 export async function pendingCheckpoints(directory: string) {
   return (await readdir(directory).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error; })).filter(name => name.endsWith(".json"));
 }
-export async function drainCheckpoints(directory: string, store: CheckpointStore, guardrails: Guardrails, secrets: string[],
+export async function drainCheckpoints(directory: string, destinationId: string, store: CheckpointStore, guardrails: Guardrails, secrets: string[],
   observe: (plan: CheckpointPlan, state: "saved" | "insufficient-evidence" | "failed") => Promise<void>) {
   let saved = 0;
   for (const name of await pendingCheckpoints(directory)) {
     const path = join(directory, name);
-    const plan = JSON.parse(await readFile(path, "utf8")) as CheckpointPlan;
+    const plan = JSON.parse(await readFile(path, "utf8")) as CheckpointPlan & { destinationId?: string };
+    if (!destinationId || plan.destinationId !== destinationId) continue;
     if (![plan.ownerId, plan.namespace, plan.sessionId].every(value => typeof value === "string" && /^[A-Za-z0-9-]{1,64}$/.test(value))
       || !["claude", "codex"].includes(plan.source)) throw new Error("Invalid automatic checkpoint plan");
     try {

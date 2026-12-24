@@ -16,7 +16,7 @@ test("marker check survives outage, retries the same ID, and recalls across clie
   const directory = join(root, ".memory-capture", "diagnostics");
   const memories = new Map<string, CapturedMemory>();
   let outage = true;
-  const storage: CaptureTransport = { create: async batch => {
+  const storage: CaptureTransport = { destinationId: "test-store", create: async batch => {
     // Lost acknowledgement after storage: retry must preserve IDs.
     batch.forEach(memory => memories.set(memory.id, memory));
     if (outage) throw new Error("server failed with private credentials");
@@ -26,7 +26,7 @@ test("marker check survives outage, retries the same ID, and recalls across clie
   try {
     assert.equal((await readDiagnostics(directory, identity)).lastCapture.state, "unknown");
     const marker = checkMarker();
-    const resolved = await queueCheck(config, root, "codex", queue, marker, []);
+    const resolved = await queueCheck(config, root, "codex", queue, storage.destinationId, marker, []);
     const failed = await verifyCheck(config, resolved, marker, queue, storage, search, []);
     assert.equal(failed.ok, false);
     assert.equal(failed.delivery, "pending");
@@ -62,7 +62,7 @@ test("check respects disabled capture and redaction policy", async () => {
   const root = await mkdtemp(join(tmpdir(), "ram-check-policy-"));
   try {
     for (const override of [{enabled: false}, {guardrails: {capturePrompts: false}}, {guardrails: {customPatterns: ["ram-diagnostic"]}}]) {
-      await assert.rejects(queueCheck(captureConfigSchema.parse({...config, ...override}), root, "codex", join(root, "queue"), checkMarker(), []), /blocked by capture policy/);
+      await assert.rejects(queueCheck(captureConfigSchema.parse({...config, ...override}), root, "codex", join(root, "queue"), "test-store", checkMarker(), []), /blocked by capture policy/);
     }
     assert.throws(() => checkMarker("private conversation"), /requires/);
   } finally { await rm(root, {recursive: true, force: true}); }
@@ -86,7 +86,7 @@ test("marker verification and recall diagnostics preserve legacy namespace fallb
   const root = await mkdtemp(join(tmpdir(), "ram-check-legacy-"));
   const marker = checkMarker();
   const resolved = {owner: "person", namespace: "primary", legacyNamespaces: ["legacy"]};
-  const storage: CaptureTransport = {create: async () => {throw new Error("verify must not write");}, recall: async () => []};
+  const storage: CaptureTransport = { destinationId: "test-store", create: async () => {throw new Error("verify must not write");}, recall: async () => []};
   try {
     for (const location of ["primary", "legacy"]) {
       const searched: string[] = [];

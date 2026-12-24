@@ -8,6 +8,7 @@ export type WatchImportOptions = ClaudeImportOptions & {
   directory: string;
   stateDirectory: string;
   queue: string;
+  destinationId: string | null;
   write: boolean;
   settleMs?: number;
 };
@@ -71,7 +72,7 @@ export class ImportWatcher {
             events.push({ provider, file, status: "preview", records: plan.records.length });
             continue;
           }
-          const result = await enqueueImport(options.queue, plan.records, options.secrets, options.guardrails);
+          const result = await enqueueImport(options.queue, options.destinationId, plan.records, options.secrets, options.guardrails);
           // Persist only after durable queueing. Network outages are retried by flush.
           completed[fingerprint] = true;
           await mkdir(options.stateDirectory, { recursive: true, mode: 0o700 });

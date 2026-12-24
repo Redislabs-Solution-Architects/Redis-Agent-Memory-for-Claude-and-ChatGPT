@@ -92,8 +92,9 @@ test("ZIP and memory-text imports redact credentials and deduplicate queued reco
     const plan = await planClaudeImport(input, options);
     assert.equal(plan.records.length, 2);
     assert(!plan.records.some((record) => record.text.includes("sk-ant-secret-value")));
-    assert.equal((await enqueueImport(queue, plan.records)).enqueued, 2);
-    assert.deepEqual(await enqueueImport(queue, plan.records), { enqueued: 0, alreadyPending: 2 });
+    assert.equal((await enqueueImport(queue, "test-store", plan.records)).enqueued, 2);
+    assert.deepEqual(await enqueueImport(queue, "test-store", plan.records), { enqueued: 0, alreadyPending: 2 });
+    assert.deepEqual(await enqueueImport(queue, "other-store", plan.records), { enqueued: 2, alreadyPending: 0 });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -168,7 +169,7 @@ test("imports and queueing share the configured category and context policy", as
     assert.equal(envelope.conversationTitle, undefined);
     assert.equal(envelope.sourceFile, undefined);
     const queue = join(directory, "queue");
-    await enqueueImport(queue, plan.records, [], guardrails);
+    await enqueueImport(queue, "test-store", plan.records, [], guardrails);
     const { readdir } = await import("node:fs/promises");
     const [queued] = (await readdir(queue)).filter(name => name.endsWith(".json"));
     assert((await readFile(join(queue, queued), "utf8")).includes("person@example.com"));

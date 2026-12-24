@@ -9,7 +9,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { ImportWatcher } from "./import-watch.js";
-import { captureConfigSchema, checkpointPlan, redactCaptureText, enqueue, flush, makeEntry, pendingCount, projectNamespace, scope, type CaptureTransport, type HookInput, type QueueEntry } from "./capture.js";
+import { captureConfigSchema, captureDestinationId, checkpointPlan, redactCaptureText, enqueue, flush, makeEntry, pendingCount, projectNamespace, scope, type CaptureTransport, type HookInput, type QueueEntry } from "./capture.js";
 import { automaticCheckpointId, canonicalCheckpointId, pendingCheckpoints } from "./automatic-checkpoint.js";
 import { captureHooksInstalled, configureCaptureProject, installCapture, uninstallCapture } from "./capture-install.js";
 import { enqueueImport, planChatGptImport, planClaudeImport, type ImportProvider } from "./claude-import.js";
@@ -33,7 +33,6 @@ import { codexCaptureEvents, claudeCaptureEvents } from "./hook-observations.js"
 import { AgentMemory } from "@redis-iris/agent-memory";
 import { FilterConjunction, LongTermMemorySearchSortBy, LongTermMemorySearchSortOrder,
   type LongTermMemoryFilter, type SearchLongTermMemoryRequestContent } from "@redis-iris/agent-memory/models";
-import { digest } from "./capture.js";
 import { SessionCaptureError } from "./session-capture.js";
 
 import { feedbackSchema } from "./feedback.js";
@@ -216,7 +215,11 @@ async function main() {
       pending, pendingScope: "all clients and scopes in this project queue", connection: "not-tested",
       recovery: "Unknown timestamps mean no observation, not success. Run check for delivery/retrieval. Compare owner, namespace and store in both clients; inspect /hooks in a supported local chat. doctor --plugin cannot verify activation." };
   }
-  const secrets = [process.env.AGENT_MEMORY_API_KEY ?? ""];
+  const key = process.env.AGENT_MEMORY_API_KEY;
+  const base = process.env.AGENT_MEMORY_BASE_URL;
+  const store = process.env.AGENT_MEMORY_STORE_ID;
+  const destinationId = captureDestinationId(base, store);
+  const secrets = [key ?? ""];
 
   if (mode === "doctor") {
     const issues: string[] = [];
@@ -332,8 +335,8 @@ async function main() {
         do {
           const events = await watcher.scan({
             directory: resolve(directory), stateDirectory: join(projectRoot, ".memory-capture", "imports"),
-            queue, ownerId, namespace, write, after, before,
-            guardrails, conversation: option("--conversation"), limit, secrets: [process.env.AGENT_MEMORY_API_KEY ?? ""],
+            queue, destinationId, ownerId, namespace, write, after, before,
+            guardrails, conversation: option("--conversation"), limit, secrets,
           });
           for (const event of events) output(event);
           if (write && await pendingCount(queue)) {
@@ -370,7 +373,7 @@ async function main() {
       after: dateOption("--after"),
       before: dateOption("--before"),
       limit,
-      guardrails, secrets: [process.env.AGENT_MEMORY_API_KEY ?? ""],
+      guardrails, secrets,
     };
     const plan = provider === "icm"
       ? await planIcmImport(resolve(inputPath!), { ...importOptions, topic: option("--topic") })
@@ -390,7 +393,7 @@ async function main() {
       output({ dryRun: true, ...summary });
       return;
     }
-    const queued = await enqueueImport(queue, plan.records, secrets, guardrails);
+    const queued = await enqueueImport(queue, destinationId, plan.records, secrets, guardrails);
     importSummary = { dryRun: false, ...summary, ...queued };
     if (!plan.records.length) {
       output({ ...importSummary, sent: 0, pending: await pendingCount(queue) });
@@ -429,7 +432,7 @@ async function main() {
   const verifyOnly = mode === "check" && option("--verify") !== undefined;
   if (mode === "check") {
     marker = checkMarker(option("--verify"));
-    if (!verifyOnly) await queueCheck(config, projectRoot, source, queue, marker, secrets);
+    if (!verifyOnly) await queueCheck(config, projectRoot, source, queue, destinationId, marker, secrets);
     // Print marker before network access so an outage can be retried with --verify.
     output({ marker, phase: verifyOnly ? "verification" : "queued", source,
       ...scope(config, projectRoot, source, {hook_event_name: "SessionStart", session_id: marker}) });
@@ -445,12 +448,12 @@ async function main() {
     if (!input || typeof input.session_id !== "string" || !input.session_id) throw new Error("Missing hook session identity");
     const events: readonly string[] = source === "claude" ? claudeCaptureEvents : codexCaptureEvents;
     if (!events.includes(input.hook_event_name) || config.observations.excludedEvents.includes(input.hook_event_name as "Stop")) { output({}); return; }
-    let entry: QueueEntry | null = makeEntry(config, projectRoot, source, input, [process.env.AGENT_MEMORY_API_KEY ?? ""]);
+    let entry: QueueEntry | null = makeEntry(config, projectRoot, source, input, secrets);
     if (["Stop", "PreCompact"].includes(input.hook_event_name) && config.automaticCheckpoints && config.sessionCapture) {
       const checkpoint = checkpointPlan(config, projectRoot, source, input, secrets);
       entry = entry?.version === 2 ? { ...entry, checkpoint } : { version: 2, memories: [], compatibility: false, checkpoint };
     }
-    if (entry) await enqueue(queue, entry, secrets, guardrails);
+    if (entry) await enqueue(queue, destinationId, entry, secrets, guardrails);
     const resolved = scope(config, projectRoot, source, input);
     await recordDiagnostic(diagnostics, { owner: resolved.owner, namespace: resolved.namespace, source },
       input.hook_event_name as typeof claudeCaptureEvents[number], { count: entry?.memories.length ?? 0 });
@@ -474,21 +477,16 @@ async function main() {
   await saveRecall();
   recallRecorded = false;
   // Enqueue before touching the network so missing credentials/outages preserve the prompt.
-  const key = process.env.AGENT_MEMORY_API_KEY;
-  const base = process.env.AGENT_MEMORY_BASE_URL;
-  const store = process.env.AGENT_MEMORY_STORE_ID;
   if (!key || !base || !store) throw new Error("Capture credentials are not configured");
-  const endpoint = new URL(base);
-  if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password) throw new Error("Capture requires an HTTPS memory endpoint without URL credentials");
+  if (!destinationId) throw new Error("Capture requires an HTTPS memory endpoint without URL credentials");
   const deadline = AbortSignal.timeout(20000);
   try {
     // Suppress SDK debug logging even if the parent enabled verbose diagnostics:
     // its low-level request logger can include authorization headers and content.
-    const sessionClient = new AgentMemory({ serverURL: base, storeId: store, apiKey: key,
+    const sessionClient = new AgentMemory({ serverURL: new URL(base).href, storeId: store, apiKey: key,
       debugLogger: { log() {}, group() {}, groupEnd() {} } });
     const requestOptions = () => ({ retries: { strategy: "none" as const }, redirect: "error" as const,
       signal: AbortSignal.any([deadline, AbortSignal.timeout(6000)]) });
-    const destinationId = digest(JSON.stringify([endpoint.origin, store]));
     // Each hook resolves the project scope independently of checkout-local files.
     const namespaces = namespaceResolver({
       searchNamespaces: request => sessionClient.searchNamespaces(request, requestOptions()),

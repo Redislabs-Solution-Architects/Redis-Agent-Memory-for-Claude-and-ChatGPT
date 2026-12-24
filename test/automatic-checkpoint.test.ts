@@ -99,15 +99,19 @@ test("generation failures retry independently after conversation delivery; opt-o
   const input = { hook_event_name: "Stop", session_id: "chat", last_assistant_message: "Captured report" };
   const entry = makeEntry(config, "/project", "codex", input)!;
   db.session().sessionId = entry.memories[0].session_id;
-  const transport: CaptureTransport = { create: async batch => { creates++; return { created: batch.map(m => m.id) }; }, recall: async () => [],
+  const transport: CaptureTransport = { destinationId: "test-store", create: async batch => { creates++; return { created: batch.map(m => m.id) }; }, recall: async () => [],
     session: { namespaces, append: async request => { appends++; return { event: { ...request, eventId: "server-id" } } as any; }, read: db.store.getSessionMemory },
     checkpoints: { ...db.store, bulkCreateLongTermMemories: async () => { throw new Error("generator unavailable"); } } };
-  await enqueue(directory, entry);
+  await enqueue(directory, "test-store", entry);
   const failed = await flush(directory, transport);
   assert.equal(failed.pending, 0); assert.equal(failed.checkpointPending, 1);
   const options = { enabled: true, sessionCapture: true, sessionObservations: false, compatibilityCapture: true, automaticCheckpoints: false };
   await flush(directory, transport, [], {}, undefined, options);
   transport.checkpoints = db.store;
+  const foreign = await flush(directory, { ...transport, destinationId: "other-store" });
+  assert.equal(foreign.checkpointSaved, 0);
+  assert.equal(foreign.checkpointPending, 1);
+  assert.equal(db.records.size, 0);
   const success = await flush(directory, transport);
   assert.equal(success.checkpointSaved, 1); assert.equal(success.checkpointPending, 0);
   assert.equal(creates, 1); assert.equal(appends, 1);
@@ -120,8 +124,8 @@ test("boundary with no final response still checkpoints retained session evidenc
   const db = backend(); const config = captureConfigSchema.parse({ ownerId: "owner", namespace: "project" });
   const plan = checkpointPlan(config, "/project", "codex", { hook_event_name: "PreCompact", session_id: "chat" });
   db.session().sessionId = plan.sessionId;
-  await enqueue(directory, { version: 2, memories: [], compatibility: false, checkpoint: plan });
-  const result = await flush(directory, { checkpoints: db.store, create: async () => { throw new Error("no message write"); }, recall: async () => [] });
+  await enqueue(directory, "test-store", { version: 2, memories: [], compatibility: false, checkpoint: plan });
+  const result = await flush(directory, { destinationId: "test-store", checkpoints: db.store, create: async () => { throw new Error("no message write"); }, recall: async () => [] });
   assert.equal(result.checkpointSaved, 1);
 });
 

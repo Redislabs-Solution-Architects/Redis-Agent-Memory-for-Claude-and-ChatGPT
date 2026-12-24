@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { unzipSync } from "fflate";
-import { enqueue, type CapturedMemory, type QueueEntry } from "./capture.js";
+import { enqueue, type CapturedMemory, type StoredQueueEntry } from "./capture.js";
 
 const maximumInputBytes = 250 * 1024 * 1024;
 const maximumExtractedBytes = 500 * 1024 * 1024;
@@ -364,6 +364,7 @@ export async function planChatGptImport(
 
 export async function enqueueImport(
   directory: string,
+  destinationId: string | null,
   records: CapturedMemory[],
   secrets: string[] = [],
   guardrails: Guardrails = {},
@@ -374,12 +375,13 @@ export async function enqueueImport(
     throw error;
   })) {
     if (!name.endsWith(".json")) continue;
-    const entry = JSON.parse(await readFile(join(directory, name), "utf8")) as QueueEntry;
+    const entry = JSON.parse(await readFile(join(directory, name), "utf8")) as StoredQueueEntry;
+    if (entry.destinationId !== destinationId) continue;
     for (const memory of entry.memories ?? []) pendingIds.add(memory.id);
   }
   const fresh = records.filter((memory) => !pendingIds.has(memory.id));
   for (let start = 0; start < fresh.length; start += 100) {
-    await enqueue(directory, { version: 1, memories: fresh.slice(start, start + 100) }, secrets, guardrails);
+    await enqueue(directory, destinationId, { version: 1, memories: fresh.slice(start, start + 100) }, secrets, guardrails);
   }
   return { enqueued: fresh.length, alreadyPending: records.length - fresh.length };
 }
