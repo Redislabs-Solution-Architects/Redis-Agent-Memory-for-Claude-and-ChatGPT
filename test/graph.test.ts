@@ -37,16 +37,17 @@ async function withRedis(run: (url: string, redis: RedisCommands) => Promise<voi
   }
   const directory = await mkdtemp(join(tmpdir(), "ram-graph-"));
   const port = await freePort();
-  const server: ChildProcess = spawn("redis-server", ["--port", String(port), "--dir", directory, "--save", "", "--appendonly", "no"], { stdio: "ignore" });
+  const server: ChildProcess = spawn("redis-server", ["--bind", "127.0.0.1", "--port", String(port), "--dir", directory, "--save", "", "--appendonly", "no"], { stdio: "ignore" });
   const url = `redis://127.0.0.1:${port}`;
-  const client = createClient({ url });
+  // Redis can still be starting. Let node-redis retry the initial connection
+  // instead of calling connect() again on an already opening socket.
+  const client = createClient({ url, socket: { reconnectStrategy: retries => retries < 50 ? 100 : false } });
+  client.on("error", () => {}); // connect() rejects if the retry budget is exhausted.
   try {
-    for (let attempt = 0; ; attempt++) {
-      try { await client.connect(); break; } catch (error) { if (attempt > 50) throw error; await new Promise(resolve => setTimeout(resolve, 100)); }
-    }
+    await client.connect();
     await run(url, client as unknown as RedisCommands);
   } finally {
-    await client.quit().catch(() => {});
+    if (client.isOpen) client.destroy();
     server.kill();
     await rm(directory, { recursive: true, force: true });
   }
