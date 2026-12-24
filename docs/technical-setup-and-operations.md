@@ -2,6 +2,10 @@
 
 [Back to README](../README.md)
 
+**Need a memory store?** [Set up Redis Agent Memory](../deploy/README.md) first.
+Use the Agent Memory service URL, store ID and agent key. A Redis database URL alone
+cannot connect the plugin. If you already have those three values, continue below.
+
 Start with a [desktop quickstart](../README.md#choose-a-quickstart) for an installation without compilation. This guide is for source development, manual hook installation, and package verification. Commands below run from the repository root and require Node.js 20.12 or later, npm, and Git. Shell-launcher examples use zsh; for Windows, invoke the compiled or packaged Node CLI directly.
 
 ## Prepare a source checkout

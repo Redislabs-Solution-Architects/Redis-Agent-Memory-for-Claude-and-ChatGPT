@@ -6,7 +6,7 @@ Persistent project memory across chats, coding sessions, and agent handoffs.
 
 Give Claude Desktop and ChatGPT Desktop a durable project memory backed by Redis Agent Memory. The project keeps useful context available across new chats and agent handoffs, without making people repeat the project history every time.
 
-Configured local Claude Code and ChatGPT/Codex projects automatically save submitted prompts and available final responses to ordered Redis sessions and searchable long-term memory, with a local retry queue for outages. Supported hooks also capture bounded tool/lifecycle observations and generate evidence checkpoints at Stop and PreCompact boundaries. Start with the [quickstarts](#choose-a-quickstart) to install, enable, and configure the appropriate plugin. Ordinary Claude Desktop Chat uses the MCPB extension and model-selected memory tools. Existing Claude and ChatGPT exports can also be imported into the same Redis memory store.
+Configured local Claude Code and ChatGPT/Codex projects automatically save submitted prompts and available final responses to ordered Redis sessions and searchable long-term memory, with a local retry queue for outages. Supported hooks also capture bounded tool/lifecycle observations and generate evidence checkpoints at Stop and PreCompact boundaries. First [deploy a memory store](#deploy-redis-agent-memory) or use an existing one, then [install the plugins](#choose-a-quickstart). Ordinary Claude Desktop Chat uses the MCPB extension and model-selected memory tools. Existing Claude and ChatGPT exports can also be imported into the same Redis memory store.
 
 For capture/delivery timestamps, scoped recall evidence, troubleshooting, and a cross-client marker check, see [Memory diagnostics](docs/memory-diagnostics.md).
 
@@ -89,6 +89,18 @@ These examples rely on progress that has been saved. You choose when to switch a
 
 For connection settings and tool-level examples, see the [technical handoff guide](docs/handoff-workflow.md).
 
+## Deploy Redis Agent Memory
+
+The desktop plugins connect to an **Agent Memory store**. If your administrator has
+already supplied a service URL, store ID and agent key, [install the plugins](#choose-a-quickstart).
+Otherwise, [set up the backend](deploy/README.md) once before connecting either client.
+
+| Where should memory live? | Start here |
+| --- | --- |
+| On this computer for development or a demo | [Run Redis Iris on Kind](deploy/kind/README.md). Requires Docker and an Iris license. Add an OpenAI key for extraction and semantic search. Deleting the cluster erases its data. |
+| In Redis Cloud | [Provision a database and store](deploy/cloud/README.md). Review costs first. The Cloud scripts still need live validation. |
+| On a shared Kubernetes cluster | [Self-managed deployment guide](https://redis.io/docs/latest/operate/iris/agent-memory/self-managed/deploy/). The laptop preset has no persistent storage. |
+
 ## Choose a quickstart
 
 - [Claude Desktop quickstart](docs/quickstart-claude-desktop.md): add the repository to the plugin marketplace, install and enable the plugin, then configure memory with the browser setup form in a local Claude Code session. For Desktop Chat, use the MCPB extension.
@@ -129,7 +141,7 @@ The storage paths are:
 | Bridge `memory_append` | Ordered session events | `memory_get_session` or the session portion of `resume_context` |
 | Bridge `checkpoint_save` | One durable checkpoint per owner, namespace, and task session | `resume_context` or semantic search |
 
-New capture appends ordered session events before delivering compatibility long-term messages for search and recall. Imports and older queued records retain their direct-write behavior; upgrading does not backfill historical sessions. Redis summarization and fact extraction depend on service configuration and run asynchronously. A successful append confirms delivery; service extraction remains unverified in the live integration checks. See [session delivery, extraction, and recovery](docs/session-capture.md).
+New capture appends ordered session events before delivering compatibility long-term messages for search and recall. Imports and older queued records retain their direct-write behavior; upgrading does not backfill historical sessions. Redis summarization and fact extraction depend on service configuration and run asynchronously. A successful append confirms delivery. A separate [Kind test with OpenAI](deploy/kind/README.md#4-verify-capture-extraction-and-recall) verified extraction and retrieval of a scoped fact. See [session delivery, extraction, and recovery](docs/session-capture.md).
 
 [Automatic evidence checkpoints](docs/automatic-checkpoints.md) quote the latest request and available assistant report with source references. Generation requires no additional model provider and can run without a final response. These quotes do not establish completed work, successful validation, current decisions, or next steps. Use explicit `checkpoint_save` calls to record structured handoff guidance. Checkpoints saved at compaction are available for later resume; the handler does not inject context into compaction.
 
@@ -186,11 +198,7 @@ Claude and ChatGPT share saved project context through Redis Agent Memory. See t
 
 The end-to-end test checks that progress saved through the Claude package can be retrieved through the ChatGPT package. See [test setup, commands, and coverage](docs/handoff-workflow.md#test-the-claude-to-chatgpt-handoff).
 
-Validation covers packaged session delivery, checkpoint save/resume, and fresh-startup discovery. Isolated host tests verified selected Claude Code 2.1.301 events including real `/compact`, and all six Codex CLI 0.163.0 hooks including real interactive `/compact` ([PR #75](https://github.com/alberttwong/Redis-Agent-Memory-for-Claude-and-ChatGPT/pull/75)). These are tested versions, not minimum requirements. Desktop plugin activation, host acceptance of retrieved context, remaining Claude lifecycle events, and service fact extraction still need verification. See the [desktop acceptance workflow](docs/handoff-workflow.md#verify-the-installed-desktop-clients) and [verification details](docs/automatic-checkpoints.md#verification-boundaries).
-
-## Deploy Redis Agent Memory
-
-[deploy/](deploy/README.md) stands up a store with one command, either on-prem (the Redis Iris suite Helm chart on a local KinD cluster, which needs a Redis Iris license) or on Redis Cloud (a database through `redisctl`, then an Agent Memory store through the `iris` CLI). `npm run deploy:use` then points this project's `.env` at it for everyday use, and `deploy/with-env.sh` runs the live tests against it. A local deployment is reached over plain HTTP on 127.0.0.1, which the bridge and capture accept only on loopback; every other endpoint must use HTTPS.
+Validation covers packaged session delivery, checkpoint save/resume, and fresh-startup discovery. Isolated host tests verified selected Claude Code 2.1.301 events including real `/compact`, and all six Codex CLI 0.163.0 hooks including real interactive `/compact` ([PR #75](https://github.com/alberttwong/Redis-Agent-Memory-for-Claude-and-ChatGPT/pull/75)). These are tested versions, not minimum requirements. Desktop plugin activation, host acceptance of retrieved context and remaining Claude lifecycle events still need verification. See the [desktop acceptance workflow](docs/handoff-workflow.md#verify-the-installed-desktop-clients) and [verification details](docs/automatic-checkpoints.md#verification-boundaries).
 
 ## Security notes
 
@@ -203,5 +211,7 @@ Validation covers packaged session delivery, checkpoint save/resume, and fresh-s
 - The optional bridge exposes no delete tool. The recorded native endpoint exposes `delete_long_term_memories`; use it only for intended memory removals.
 
 ## Documentation map
+
+For infrastructure, [choose a backend, connect both plugins and verify memory](deploy/README.md).
 
 For import filters and format limits, see [Import existing history](docs/importing-memories.md). For credential precedence, queue recovery, and troubleshooting, see [Automatic saving operations](docs/automatic-saving-operations.md). Maintainers can find build and verification commands in [Manual Quickstart](docs/technical-setup-and-operations.md).
