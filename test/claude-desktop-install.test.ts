@@ -49,8 +49,8 @@ test("Claude Desktop installer preserves existing configuration and is idempoten
     assert.deepEqual(firstDocument.mcpServers.existing, { command: "keep-me" });
     assert.deepEqual(firstDocument.mcpServers[claudeDesktopServerName], {
       command: "/usr/bin/node",
-      args: [`--env-file=${join(project, ".env")}`, "/opt/ram bridge/index.js"],
-      env: { REDIS_AGENT_MEMORY_MCP_MANAGED: "1" },
+      args: ["/opt/ram bridge/index.js"],
+      env: { REDIS_AGENT_MEMORY_MCP_MANAGED: "1", MEMORY_CAPTURE_PROJECT_ROOT: project },
     });
     assert.match(await readFile(join(project, ".env"), "utf8"), /AGENT_MEMORY_API_KEY=/);
     assert.equal(await readFile(join(project, ".gitignore"), "utf8"), ".env\n");

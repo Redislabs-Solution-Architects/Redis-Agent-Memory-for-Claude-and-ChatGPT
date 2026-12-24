@@ -91,8 +91,8 @@ export function claudeDesktopBridge(
 ): JsonObject {
   return {
     command: nodePath,
-    args: [`--env-file=${environmentPath}`, serverPath],
-    env: { [managedMarker]: "1" },
+    args: [serverPath],
+    env: { [managedMarker]: "1", MEMORY_CAPTURE_PROJECT_ROOT: dirname(environmentPath) },
   };
 }
 

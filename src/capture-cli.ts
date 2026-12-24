@@ -24,6 +24,7 @@ import {
   uninstallClaudeDesktopBridge,
 } from "./claude-desktop-install.js";
 import { loadMemoryEnvironment, shareProjectSettings } from "./shared-settings.js";
+import { readMemorySettings } from "./memory-setup.js";
 import { defaultOwnerId } from "./identity.js";
 import { loadProjectGuardrails, guardrailInstructions, sanitizeMemory } from "./privacy.js";
 import { recallNamespaces } from "./project-identity.js";
@@ -94,11 +95,10 @@ async function main() {
   }
   if (mode === "configure") {
     const configured = await configureCaptureProject(projectRoot);
-    const environment = await loadMemoryEnvironment(projectRoot);
     const ready = Object.values(environment.credentialSources).every((source) => source !== "missing");
     output({
       ...configured,
-      environment,
+      environment: { ...environment, projectEnvExists: true },
       nextStep: ready
         ? "Redis settings are available. Run doctor --plugin, then start a new local chat with the plugin enabled."
         : "Fill the missing Redis values in .env or configure shared settings, then start a new local chat with the plugin enabled.",
@@ -629,7 +629,9 @@ const command: Operation = (["check", "feedback", "share-settings", "configure",
   ?? (["--help", "-h"].includes(mode) ? "help" : "unknown");
 
 async function run() {
-  environment = await loadMemoryEnvironment(projectRoot);
+  const settingsPath = option("--settings");
+  const browser = settingsPath ? await readMemorySettings(settingsPath) : {};
+  environment = await loadMemoryEnvironment(projectRoot, process.env, browser);
   telemetry = createTelemetry("capture");
   // The import watcher owns its signals so it can finish its active queue write.
   installTelemetryLifecycle(telemetry, mode !== "watch-imports");

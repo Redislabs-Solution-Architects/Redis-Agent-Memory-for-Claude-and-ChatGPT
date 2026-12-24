@@ -1,7 +1,6 @@
 // The installed Claude plugin shares browser-form credentials with its hooks.
 import { resolve } from "node:path";
-import { memoryConfigPath, readMemorySettings } from "./memory-setup.js";
-import { loadMemoryEnvironment, memorySettingKeys } from "./shared-settings.js";
+import { memoryConfigPath } from "./memory-setup.js";
 
 try {
   const option = (name: string) => {
@@ -13,13 +12,8 @@ try {
   };
   const project = resolve(option("--project") ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd());
   process.env.MEMORY_CAPTURE_PROJECT_ROOT = project;
-  await loadMemoryEnvironment(project);
-  const saved = await readMemorySettings(option("--settings") ?? memoryConfigPath());
-  for (const key of memorySettingKeys) {
-    if (!process.env[key]?.trim() && typeof saved[key] === "string" && saved[key]?.trim()) {
-      process.env[key] = saved[key];
-    }
-  }
+  process.argv[2] ??= "hook";
+  if (!option("--settings")) process.argv.push("--settings", memoryConfigPath());
   await import("./capture-cli.js");
 } catch {
   console.error("Redis capture: could not load configuration; run the setup-redis-memory skill again.");

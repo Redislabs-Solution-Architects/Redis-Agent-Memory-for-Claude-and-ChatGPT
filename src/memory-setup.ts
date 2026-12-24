@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { connectionKeys, memorySettingKeys } from "./shared-settings.js";
 
 export function memoryConfigPath(): string {
   return process.env.AGENT_MEMORY_CONFIG_FILE
@@ -11,7 +12,13 @@ export function memoryConfigPath(): string {
 
 export async function readMemorySettings(path: string): Promise<NodeJS.ProcessEnv> {
   try {
-    return JSON.parse(await readFile(path, "utf8"));
+    const saved = JSON.parse(await readFile(path, "utf8"));
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new Error();
+    if (Object.keys(saved).length === 0) return {};
+    for (const key of connectionKeys) {
+      if (typeof saved[key] !== "string" || !saved[key].trim()) throw new Error();
+    }
+    return Object.fromEntries(memorySettingKeys.filter(key => typeof saved[key] === "string").map(key => [key, saved[key]]));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
     throw new Error("Could not read Redis settings. Run memory_setup to configure the connection again.");

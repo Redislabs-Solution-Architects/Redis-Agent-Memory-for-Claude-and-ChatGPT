@@ -22,17 +22,15 @@ That command is for a source checkout. With the installed desktop plugin, ask:
 
 The command copies only Redis memory settings to `~/.config/redis-agent-memory/shared.json`. It excludes other project secrets, keeps the original `.env`, and uses private file permissions. These defaults apply to configured projects under the same OS account; each project retains its own capture configuration, namespace, and queue.
 
-The standalone capture CLI and ChatGPT/local bridge resolve values in this order:
+In a source build, capture and the bridge use non-empty launch environment values first. They take the remaining connection fields (URL, store ID and API key) from one file. A project `.env` can supply its own connection if it includes its own API key. When the launch environment supplies the key, configure the URL and store there or in private settings. To reuse a saved key at a new endpoint, update the private connection or explicitly set the new destination in the launch environment.
 
-1. Non-empty process environment values.
-2. Non-empty values in the current project's `.env`.
-3. Shared settings.
+For an existing source-installed Claude Desktop bridge, rerun `npm run capture:install:claude-desktop` for the configured project and restart Claude Desktop. This replaces older launchers that promoted the project's `.env` to process environment values.
 
 Blank installer templates do not hide shared settings. A new worktree can pass `doctor --plugin` with no `.env` when shared credentials are available. The doctor's `environment` section reports the files present and each credential's source, never its value. Project overrides stay local to that checkout.
 
 To replace existing different shared settings intentionally, run `npm run capture:share-settings -- --replace`. Advanced installations can select a different shared file with `AGENT_MEMORY_SHARED_SETTINGS_FILE`. Deleting the shared file removes the fallback; it does not delete Redis memories. Sharing settings does not enable capture in projects without an enabled `.memory-capture.json`.
 
-The Claude marketplace integration has an additional distinction: capture hooks use non-empty environment, project, and shared values first, then fill missing values from the browser form's `connection.json`. Its MCP tools load the saved browser settings over the process environment. If those sources disagree, a health check can reach a different store from capture. Use one consistent connection and run the packaged capture doctor's `--settings` option against the same file used by the hooks.
+Claude capture considers the browser form's `connection.json` after project and shared profiles. Its MCP tools prefer the saved browser connection. If those sources disagree, a health check can reach a different store from capture. Use one consistent connection and run the packaged capture doctor's `--settings` option against the same file used by the hooks.
 
 ## Check status and retry delivery
 
