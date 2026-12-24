@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { redactSensitiveText, sanitizeMemory } from "../src/privacy.js";
+import { Script } from "node:vm";
+import { redactSensitiveText, sanitizeCapturedText, sanitizeMemory } from "../src/privacy.js";
 
 test("redacts recognized credentials and PII while preserving useful context", () => {
   const examples = [
@@ -36,6 +37,21 @@ test("custom fields, custom patterns, and optional context filtering apply recur
     sensitiveFields: ["employeeCode"], customPatterns: ["CLIENT-[0-9]+"], omitFields: ["branch"],
   });
   assert.deepEqual(safe, {nested: {employeeCode: "[REDACTED]", note: "[REDACTED]"}});
+});
+
+test("custom patterns redact plain text globally in policy order", () => {
+  const policy = { customPatterns: ["CLIENT-[0-9]+", "\\[REDACTED\\]-private"] };
+  assert.equal(sanitizeCapturedText("client-12-private and CLIENT-34", [], policy), "[REDACTED] and [REDACTED]");
+});
+
+test("a custom redaction deadline aborts a structured envelope without retrying it as text", t => {
+  const attempt = t.mock.method(Script.prototype, "runInNewContext", (..._args: Parameters<Script["runInNewContext"]>) => {
+    throw new Error("Script execution timed out");
+  });
+  const policy = { customPatterns: ["CLIENT-[0-9]+", "internal"] };
+  assert.throws(() => sanitizeCapturedText('{"note":"client-12"}', [], policy), /Custom redaction could not complete/);
+  assert.equal(attempt.mock.callCount(), 1);
+  assert.deepEqual(attempt.mock.calls[0].arguments[1], { timeout: 100 });
 });
 
 test("invalid project policies fail closed without exposing configuration values", async () => {

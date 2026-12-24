@@ -1,10 +1,21 @@
 import * as z from "zod/v4";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { Script } from "node:vm";
 
 const pattern = z.string().min(1).max(256).refine(value => {
   try { new RegExp(value, "gi"); return true; } catch { return false; }
 }, "Invalid custom redaction pattern");
+
+// Keep project expressions and captured text as data. The VM deadline covers
+// the whole rule list, including time spent inside the native RegExp engine.
+const applyCustomPatterns = new Script(`
+  for (const pattern of patterns) {
+    text = text.replace(new RegExp(pattern, "gi"), "[REDACTED]");
+  }
+  text;
+`);
+const customRedactionTimeoutMs = 100;
 
 export const guardrailsSchema = z.object({
   redact: z.object({
@@ -85,7 +96,16 @@ export function redactSensitiveText(value: string, secrets: string[] = [], guard
   if (policy.redact.governmentIds) result = result.replace(/\b\d{3}-\d{2}-\d{4}\b/g, "[REDACTED]");
   if (policy.redact.phone) result = result.replace(/(?<!\w)(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)|\d{3})[ .-]\d{3}[ .-]\d{4}(?!\w)/g, "[REDACTED]");
   if (policy.redact.financial) result = result.replace(/\b(?:\d[ -]?){12,18}\d\b/g, "[REDACTED]");
-  for (const custom of policy.customPatterns) result = result.replace(new RegExp(custom, "gi"), "[REDACTED]");
+  if (policy.customPatterns.length) {
+    try {
+      result = applyCustomPatterns.runInNewContext(
+        { text: result, patterns: policy.customPatterns },
+        { timeout: customRedactionTimeoutMs },
+      );
+    } catch {
+      throw new Error("Custom redaction could not complete within its budget");
+    }
+  }
   // Mandatory even when configurable rules are disabled or substitutions join text.
   for (const secret of secrets.filter(Boolean)) result = result.replaceAll(secret, "[REDACTED]");
   return result;
@@ -109,6 +129,8 @@ export function sanitizeMemory<T>(value: T, secrets: string[] = [], guardrails: 
 
 /** Capture text is a JSON envelope; sanitize fields without damaging its encoding. */
 export function sanitizeCapturedText(text: string, secrets: string[] = [], guardrails: Guardrails = {}): string {
-  try { return JSON.stringify(sanitizeMemory(JSON.parse(text), secrets, guardrails)); }
+  let envelope: unknown;
+  try { envelope = JSON.parse(text); }
   catch { return redactSensitiveText(text, secrets, guardrails); }
+  return JSON.stringify(sanitizeMemory(envelope, secrets, guardrails));
 }
