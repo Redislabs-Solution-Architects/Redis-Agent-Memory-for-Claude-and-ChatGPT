@@ -45,8 +45,8 @@ export type CapturedMemory = {
   session_id: string;
   topics: string[];
 };
-export type QueueEntry = { version: 1; memories: CapturedMemory[] }
-  | { version: 2; memories: CapturedMemory[]; session?: SessionCapture; compatibility: boolean; checkpoint?: CheckpointPlan };
+export type QueueEntry = { memories: CapturedMemory[]; observationPolicy?: string } & (
+  { version: 1 } | { version: 2; session?: SessionCapture; compatibility: boolean; checkpoint?: CheckpointPlan });
 export type DeliveryOptions = Pick<CaptureConfig, "enabled" | "sessionCapture" | "sessionObservations" | "compatibilityCapture"> & { retryUncertain?: boolean; automaticCheckpoints?: boolean };
 export interface CaptureTransport {
   destinationId?: string;
@@ -59,6 +59,14 @@ export interface CaptureTransport {
 
 export function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 32);
+}
+
+// A truncated excerpt or a chunk boundary can erase the key that governed a value.
+// Bind these opaque bytes to the rules applied while their source was still structured.
+function observationPolicy(guardrails: Guardrails = {}): string {
+  const { redact, sensitiveFields, omitFields, customPatterns } = guardrailsSchema.parse(guardrails);
+  return digest(JSON.stringify([redact, [...new Set(sensitiveFields.map(field => field.toLowerCase()))].sort(),
+    [...new Set(omitFields)].sort(), customPatterns]));
 }
 
 export function scope(config: CaptureConfig, root: string, source: string, input: HookInput) {
@@ -116,9 +124,10 @@ export function makeEntry(
     memory_type: "message", owner_id: resolved.owner, namespace: resolved.namespace,
     session_id: resolved.session, topics: [observed ? "auto-observation" : "auto-capture", source, role.toLowerCase(), input.hook_event_name],
   }));
-  if (!config.sessionCapture && config.compatibilityCapture) return { version: 1, memories };
+  const replay = observed ? { observationPolicy: observationPolicy(config.guardrails) } : {};
+  if (!config.sessionCapture && config.compatibilityCapture) return { version: 1, memories, ...replay };
   if (!config.sessionCapture && !config.compatibilityCapture) return null;
-  return { version: 2, memories, compatibility: config.compatibilityCapture,
+  return { version: 2, memories, ...replay, compatibility: config.compatibilityCapture,
     ...(input.hook_event_name === "Stop" && config.automaticCheckpoints ? { checkpoint: checkpointPlan(config, root, source, input, secrets) } : {}),
     session: { createdAt: timestamp, eventGroup: digest(eventIdentity), observations: config.sessionObservations } };
 }
@@ -179,7 +188,13 @@ export async function enqueue(directory: string, entry: QueueEntry, secrets: str
     const filename = `${String(sequence).padStart(20, "0")}-${randomUUID()}.json`;
     const temporary = join(directory, `${filename}.tmp`);
     final = join(directory, filename);
-    await writeFile(temporary, JSON.stringify({ ...entry, memories: entry.memories.filter(memory => capturedRoleAllowed(memory.text, guardrails)).map(memory => ({ ...memory, text: sanitizeCapturedText(memory.text, secrets, guardrails) })) }), { mode: 0o600, flag: "wx" });
+    const currentPolicy = observationPolicy(guardrails);
+    const policyMatches = entry.observationPolicy === currentPolicy;
+    const memories = entry.memories.filter(memory => capturedRoleAllowed(memory.text, guardrails)).map(memory => ({
+      ...memory, text: sanitizeCapturedText(memory.text, secrets, guardrails, { policyMatches, topics: memory.topics }),
+    }));
+    const replay = memories.some(memory => memory.topics[0] === "auto-observation") ? { observationPolicy: currentPolicy } : {};
+    await writeFile(temporary, JSON.stringify({ ...entry, ...replay, memories }), { mode: 0o600, flag: "wx" });
     await rename(temporary, final);
   } finally { await lock.close(); await unlink(lockPath); }
   await recordBatch(directory, "capture", entry.memories.filter(memory => capturedRoleAllowed(memory.text, guardrails)));
@@ -225,6 +240,7 @@ export async function flush(directory: string, transport: CaptureTransport, secr
       if (entry.version === 2 && entry.checkpoint && options?.automaticCheckpoints !== false && options?.sessionCapture !== false && options?.enabled !== false) await queueCheckpoint(checkpointQueue, entry.checkpoint);
     };
     await mkdir(receipts, { recursive: true, mode: 0o700 });
+    const currentPolicy = observationPolicy(guardrails);
     for (const name of (await readdir(directory)).filter(file => file.endsWith(".json")).sort()) {
       const path = join(directory, name);
       const entry = JSON.parse(await readFile(path, "utf8")) as QueueEntry;
@@ -234,11 +250,12 @@ export async function flush(directory: string, transport: CaptureTransport, secr
         || typeof entry.session.createdAt !== "string" || Number.isNaN(Date.parse(entry.session.createdAt))
       ))) throw new Error("Invalid capture queue delivery plan; retained for recovery");
       if (options?.enabled === false && (entry.version === 2 || entry.memories.some(memory => ["auto-capture", "auto-observation"].includes(memory.topics[0])))) continue;
+      const policyMatches = entry.observationPolicy === currentPolicy;
       if (entry.version === 2 && entry.session && options?.sessionCapture !== false) {
         for (const memory of entry.memories.filter(memory => capturedRoleAllowed(memory.text, guardrails, policy))) {
           const request = sessionRequest(memory, { ...entry.session,
             observations: entry.session.observations && options?.sessionObservations !== false },
-            Number(name.split("-")[0]), secrets, guardrails);
+            Number(name.split("-")[0]), secrets, guardrails, policyMatches);
           if (!request) continue;
           sessionWork = true;
           if (!transport.session) throw new Error("Session transport unavailable; retained in queue without long-term-only fallback");
@@ -263,7 +280,7 @@ export async function flush(directory: string, transport: CaptureTransport, secr
             if (error.code === "ENOENT") return "";
             throw error;
           });
-          if (!acknowledged) batch.push({ ...memory, text: sanitizeCapturedText(memory.text, secrets, guardrails) });
+          if (!acknowledged) batch.push({ ...memory, text: sanitizeCapturedText(memory.text, secrets, guardrails, { policyMatches, topics: memory.topics }) });
         }
         if (!batch.length) continue;
         const response = await transport.create(batch);

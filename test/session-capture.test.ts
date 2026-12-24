@@ -180,6 +180,64 @@ test("tool outcomes are optional SYSTEM evidence and noisy lifecycle boundaries 
   assert(db.events[0].content[0].text!.includes("not a user instruction"));
 });
 
+test("queued tool results honor new nested field rules at both destinations", async t => {
+  const directory = await fixture(t);
+  const db = backend();
+  const settings = { ...config, sessionObservations: true };
+  for (const legacy of [false, true]) {
+    const entry = makeEntry(settings, "/project", "claude", {
+      ...input, hook_event_name: "PostToolUse", tool_name: "Lookup", tool_use_id: "lookup-" + legacy,
+      tool_response: [{ EmployeeCode: { value: "private employee reference" }, branch: "private branch", status: "complete" }],
+    })!;
+    const path = await enqueue(directory, entry);
+    if (legacy) {
+      delete entry.observationPolicy;
+      await writeFile(path, JSON.stringify(entry));
+    }
+    await flush(directory, db.transport, [], { sensitiveFields: ["employeeCode"], omitFields: ["branch"] });
+    const memory = db.memories.get(entry.memories[0].id) as { text: string };
+    const observation = JSON.parse(memory.text).content;
+    assert.deepEqual(JSON.parse(JSON.parse(observation).outcome.text).toolOutput,
+      [{ EmployeeCode: "[REDACTED]", status: "complete" }]);
+    assert(db.events.at(-1)!.content[0].text!.endsWith("\n" + observation));
+    assert.doesNotMatch(JSON.stringify([memory, db.events.at(-1)]), /private employee reference|private branch/);
+  }
+  assert.equal(db.events.length, 2);
+});
+
+test("opaque observation excerpts require their original privacy policy", async t => {
+  const directory = await fixture(t);
+  const db = backend();
+  const settings = { ...config, sessionCapture: false, observations: { ...config.observations, outputChars: 80 } };
+  for (const mode of ["matching", "changed", "legacy", "multipart"]) {
+    const multipart = mode === "multipart";
+    const entry = makeEntry(multipart ? { ...settings, observations: { ...settings.observations, outputChars: 6000 } } : settings,
+      "/project", "codex", { ...input, hook_event_name: "PostToolUse", tool_name: "Lookup", tool_use_id: mode,
+        tool_response: { employeeCode: "bounded reference", padding: "p".repeat(6500) } })!;
+    const path = await enqueue(directory, entry);
+    if (mode === "legacy") {
+      delete entry.observationPolicy;
+      await writeFile(path, JSON.stringify(entry));
+    }
+    assert.equal(entry.memories.length > 1, multipart);
+    await flush(directory, db.transport, [], mode === "matching" ? {} : { sensitiveFields: ["employeeCode"] });
+    for (const { id } of entry.memories) {
+      const { text } = db.memories.get(id) as { text: string };
+      const envelope = JSON.parse(text);
+      assert.equal(envelope.toolName, "Lookup");
+      if (mode === "matching") {
+        assert(JSON.parse(envelope.content).outcome.truncated);
+        assert.match(text, /bounded reference/);
+      } else if (multipart) {
+        assert.equal(envelope.content, "[REDACTED]");
+      } else {
+        assert.equal(JSON.parse(envelope.content).outcome, undefined);
+        assert.doesNotMatch(text, /bounded reference/);
+      }
+    }
+  }
+});
+
 test("legacy/import queues remain direct-only; missing session transport cannot silently downgrade", async t => {
   const directory = await fixture(t); const db = backend();
   await enqueue(directory, makeEntry({ ...config, sessionCapture: false }, "/project", "codex", input)!);

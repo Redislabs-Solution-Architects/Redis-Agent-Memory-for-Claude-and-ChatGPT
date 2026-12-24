@@ -107,8 +107,75 @@ export function sanitizeMemory<T>(value: T, secrets: string[] = [], guardrails: 
   return value;
 }
 
+const correlationFields = ["toolName", "toolCallId", "agentId", "agentType", "taskId"];
+const excerptFields = ["details", "outcome"];
+
+// Older hooks stringified non-string correlation fields and bounded them to 200
+// characters. Such a field can itself contain an incomplete structured payload.
+function omitEncodedCorrelation(record: Record<string, unknown>) {
+  for (const key of correlationFields) {
+    const value = record[key];
+    if (typeof value === "string" && (value.startsWith("{") || value.startsWith("["))) delete record[key];
+  }
+}
+
+/** Recover complete observation excerpts before matching keys under a new policy. */
+function refilterObservation(content: string, secrets: string[], guardrails: Guardrails): string {
+  // Earlier text substitutions can remove a field name even in otherwise valid JSON.
+  if (typeof content !== "string" || content.includes("[REDACTED]")) return "[REDACTED]";
+  try {
+    const observed = JSON.parse(content);
+    if (!observed || typeof observed !== "object" || Array.isArray(observed)) return "[REDACTED]";
+    omitEncodedCorrelation(observed);
+    if (Object.keys(observed).some(key => !correlationFields.includes(key) && !excerptFields.includes(key))) return "[REDACTED]";
+    const structured = { ...observed };
+    for (const field of excerptFields) {
+      const excerpt = observed[field];
+      if (excerpt === undefined) continue;
+      if (excerpt?.truncated !== false || typeof excerpt.text !== "string") {
+        delete structured[field];
+        continue;
+      }
+      // Both excerpt types are serialized objects, including for plain-text tool results.
+      const payload = JSON.parse(excerpt.text);
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) return "[REDACTED]";
+      structured[field] = { text: payload, truncated: false };
+    }
+    const safe = sanitizeMemory(structured, secrets, guardrails);
+    const result: Record<string, unknown> = {};
+    for (const field of correlationFields) if (typeof safe[field] === "string") result[field] = safe[field];
+    for (const field of excerptFields) {
+      const excerpt = safe[field];
+      if (typeof excerpt === "string") {
+        result[field] = excerpt;
+        continue;
+      }
+      if (excerpt?.text === undefined) continue;
+      const limit = observed[field].text.length;
+      const text = typeof excerpt.text === "string" ? excerpt.text : JSON.stringify(excerpt.text);
+      result[field] = { text: text.slice(0, limit), truncated: excerpt.truncated === false ? text.length > limit : excerpt.truncated };
+    }
+    return JSON.stringify(result);
+  } catch { return "[REDACTED]"; }
+}
+
 /** Capture text is a JSON envelope; sanitize fields without damaging its encoding. */
-export function sanitizeCapturedText(text: string, secrets: string[] = [], guardrails: Guardrails = {}): string {
-  try { return JSON.stringify(sanitizeMemory(JSON.parse(text), secrets, guardrails)); }
-  catch { return redactSensitiveText(text, secrets, guardrails); }
+export function sanitizeCapturedText(text: string, secrets: string[] = [], guardrails: Guardrails = {},
+  observation?: { policyMatches: boolean; topics: string[] }): string {
+  const tagged = observation?.topics[0] === "auto-observation";
+  let envelope;
+  try { envelope = JSON.parse(text); }
+  catch {
+    if (tagged) throw new Error("Invalid queued observation envelope");
+    return redactSensitiveText(text, secrets, guardrails);
+  }
+  if (!observation?.policyMatches && (tagged || envelope?.role === "OBSERVATION")) {
+    if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) throw new Error("Invalid queued observation envelope");
+    // The previous policy may have rewritten even the envelope's content key.
+    for (const key of Object.keys(envelope)) if (key.includes("[REDACTED]")) delete envelope[key];
+    omitEncodedCorrelation(envelope);
+    envelope.content = envelope.parts === 1 && envelope.part === 1
+      ? refilterObservation(envelope.content, secrets, guardrails) : "[REDACTED]";
+  }
+  return JSON.stringify(sanitizeMemory(envelope, secrets, guardrails));
 }
