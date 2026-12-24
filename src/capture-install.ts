@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { codexCaptureEvents } from "./hook-observations.js";
+import { ensureGitignoreLines } from "./project-gitignore.js";
 
 export const captureHookStatus = "Redis Agent Memory capture";
 export const captureEvents = codexCaptureEvents;
@@ -120,19 +121,6 @@ async function writeJsonAtomic(path: string, value: JsonObject): Promise<void> {
   await rename(temporary, path);
 }
 
-async function ensureLine(path: string, line: string): Promise<boolean> {
-  let existing = "";
-  try {
-    existing = await readFile(path, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  if (existing.split(/\r?\n/).includes(line)) return false;
-  const prefix = existing && !existing.endsWith("\n") ? "\n" : "";
-  await writeFile(path, `${existing}${prefix}${line}\n`, { mode: 0o600 });
-  return true;
-}
-
 async function ensureFile(path: string, contents: string): Promise<boolean> {
   try {
     await writeFile(path, contents, { mode: 0o600, flag: "wx" });
@@ -176,14 +164,13 @@ export async function configureCaptureProject(
     ].join("\n"),
   );
   if (createdEnvironment) await chmod(join(projectRoot, ".env"), 0o600);
-  const updatedGitignore = await ensureLine(join(projectRoot, ".gitignore"), ".memory-capture/");
-  await ensureLine(join(projectRoot, ".gitignore"), ".env");
+  const added = await ensureGitignoreLines(projectRoot, [".memory-capture/", ".env"]);
 
   return {
     projectRoot,
     createdCaptureConfig,
     createdEnvironment,
-    updatedGitignore,
+    updatedGitignore: added.includes(".memory-capture/"),
   };
 }
 

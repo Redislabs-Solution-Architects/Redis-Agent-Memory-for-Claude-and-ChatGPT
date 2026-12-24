@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { ensureGitignoreLines } from "./project-gitignore.js";
 
 export const claudeDesktopServerName = "redis-agent-memory-bridge";
 const managedMarker = "REDIS_AGENT_MEMORY_MCP_MANAGED";
@@ -43,19 +44,6 @@ async function writeJsonAtomic(path: string, value: JsonObject): Promise<void> {
     flag: "wx",
   });
   await rename(temporary, path);
-}
-
-async function ensureLine(path: string, line: string): Promise<boolean> {
-  let existing = "";
-  try {
-    existing = await readFile(path, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  if (existing.split(/\r?\n/).includes(line)) return false;
-  const prefix = existing && !existing.endsWith("\n") ? "\n" : "";
-  await writeFile(path, `${existing}${prefix}${line}\n`, { mode: 0o600 });
-  return true;
 }
 
 async function ensureEnvironment(projectRoot: string): Promise<boolean> {
@@ -149,7 +137,7 @@ export async function installClaudeDesktopBridge(
     });
   }
   const createdEnvironment = await ensureEnvironment(projectRoot);
-  await ensureLine(join(projectRoot, ".gitignore"), ".env");
+  await ensureGitignoreLines(projectRoot, [".env"]);
 
   return {
     configPath,
